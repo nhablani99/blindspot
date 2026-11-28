@@ -10,11 +10,27 @@
 3. **Backend env** (`backend/.env`, gitignored): `CLERK_SECRET_KEY` and
    `E2E_CLERK_USER_USERNAME`. See `.env.example`.
 4. **Browser:** `cd frontend && pnpm exec playwright install chromium`
+5. **Database:** start Docker Desktop, then `docker compose up -d` from the repo root.
+   Postgres listens on **port 5433** (5432 is left for a Homebrew Postgres).
+   The model tests create and migrate their own `inbound_test` database; each test
+   runs in a transaction that is rolled back.
+
+## Migrations (Alembic)
+
+```bash
+cd backend
+./venv/bin/alembic upgrade head                          # apply all migrations
+./venv/bin/alembic revision --autogenerate -m "message"  # after changing app/models.py
+./venv/bin/alembic check                                 # fails if models and migrations differ
+./venv/bin/alembic downgrade -1                          # roll back the last migration
+```
+
+Always read a generated migration before applying it.
 
 ## Run
 
 ```bash
-# Backend: /api/me + no-secrets checks
+# Backend: database model, /api/me and no-secrets checks (needs the Docker database)
 cd backend && ./venv/bin/pytest -v
 
 # Frontend: auth flows in Chromium (starts `pnpm dev` if it isn't running)

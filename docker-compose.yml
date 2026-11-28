@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: inbound
       POSTGRES_DB: inbound
     ports:
-      - "5432:5432"
+      - "5433:5432" # 5432 is taken by Homebrew postgresql@16
     volumes:
       - pgdata:/var/lib/postgresql/data
 
