@@ -135,3 +135,31 @@ class Shipment(SQLModel, table=True):
         sa_type=DateTime(timezone=True),
         sa_column_kwargs={"onupdate": now},
     )
+
+
+# ---------- Inbox ----------
+
+
+class Email(SQLModel, table=True):
+    __tablename__ = "emails"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    message_id: str = Field(unique=True)  # from the mail provider; stops duplicates
+    from_address: str
+    subject: str
+    body: str
+    folder: str = "inbox"  # "inbox" or "spam"
+    received_at: datetime = Field(sa_type=DateTime(timezone=True))
+    # Emails are evidence: deleting a shipment unlinks them instead of losing them.
+    shipment_id: Optional[int] = Field(default=None, foreign_key="shipments.id", ondelete="SET NULL", index=True)
+    link_method: Optional[str] = None  # "exact", "fuzzy", "manual"
+    link_confidence: Optional[float] = None
+    processed: bool = False
+
+
+class Attachment(SQLModel, table=True):
+    __tablename__ = "attachments"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    email_id: int = Field(foreign_key="emails.id", ondelete="CASCADE", index=True)
+    filename: str
+    extracted_text: Optional[str] = None
+    extraction_method: Optional[str] = None  # "pdfplumber" or "claude"
