@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     elevenlabs_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"
     elevenlabs_model_id: str = "eleven_multilingual_v2"  # the documented default model
 
+    # Stockout forecasting (app/impact/): days from ETA to sellable stock, and the promo sales multiplier.
+    impact_customs_buffer_days: int = 3
+    impact_delivery_buffer_days: int = 1
+    impact_promo_factor: float = 3.0
+
     # Origins split into a list; also the authorized parties for Clerk tokens.
     @property
     def cors_origin_list(self) -> list[str]:
