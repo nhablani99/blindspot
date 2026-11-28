@@ -2,21 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { UserButton, useAuth } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import { listConversations, type ConversationSummary } from "@/lib/api";
 import { PoIntake } from "@/components/po/PoIntake";
-import { SidebarIcon } from "@/components/po/icons";
+import { TopNav } from "@/components/nav/TopNav";
 import { HistorySidebar } from "./HistorySidebar";
 import { MobileHistorySheet } from "./MobileHistorySheet";
 
-// The conversation id in /dashboard/{id}, or null on /dashboard.
+// The conversation id in /orders/{id}, or null on /orders.
 function routeConversationId(pathname: string): number | null {
-  const match = pathname.match(/^\/dashboard\/(\d+)$/);
+  const match = pathname.match(/^\/orders\/(\d+)$/);
   return match ? Number(match[1]) : null;
 }
 
 // Dashboard shell: history sidebar plus the open order. It lives in the layout so a new order keeps its
-// in-flight state when its URL changes from /dashboard to /dashboard/{id}.
+// in-flight state when its URL changes from /orders to /orders/{id}.
 export function Workspace() {
   const pathname = usePathname();
   const router = useRouter();
@@ -33,7 +33,8 @@ export function Workspace() {
 
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const menuButton = useRef<HTMLButtonElement>(null);
+  // The chat's History button (phones); focus returns to it when the sheet closes.
+  const historyButton = useRef<HTMLButtonElement>(null);
 
   // Reload the sidebar list; a failed refresh keeps the last list rather than blanking it.
   const refresh = useCallback(async () => {
@@ -57,17 +58,17 @@ export function Workspace() {
     };
   }, [isLoaded, getToken]);
 
-  // Start a fresh order, even when already on /dashboard.
+  // Start a fresh order, even when already on /orders.
   const newOrder = useCallback(() => {
     setView((v) => ({ key: v.key + 1, id: null }));
-    router.push("/dashboard");
+    router.push("/orders");
   }, [router]);
 
   // The chat created its conversation: point the URL at it without remounting the chat.
   const onCreated = useCallback(
     (id: number) => {
       setView((v) => ({ ...v, id }));
-      router.replace(`/dashboard/${id}`);
+      router.replace(`/orders/${id}`);
       void refresh();
     },
     [router, refresh],
@@ -83,20 +84,7 @@ export function Workspace() {
       <div className="sticky top-0 hidden h-dvh w-[264px] shrink-0 lg:flex">{sidebar()}</div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-ink-900/[0.08] px-4 lg:hidden">
-          <button
-            ref={menuButton}
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            aria-label="Open order history"
-            aria-expanded={sheetOpen}
-            className="grid size-9 place-items-center rounded-[var(--radius-control)] text-ink-700 transition-colors duration-100 hover:bg-ink-50 active:bg-ink-100"
-          >
-            <SidebarIcon />
-          </button>
-          <span className="flex-1 text-[15px] font-semibold tracking-[0.02em]">BLINDSPOT</span>
-          <UserButton />
-        </header>
+        <TopNav current="orders" besideSidebar />
 
         <PoIntake
           key={view.key}
@@ -104,10 +92,13 @@ export function Workspace() {
           onCreated={onCreated}
           onChanged={refresh}
           onNewOrder={newOrder}
+          onOpenHistory={() => setSheetOpen(true)}
+          historyOpen={sheetOpen}
+          historyButtonRef={historyButton}
         />
       </div>
 
-      <MobileHistorySheet open={sheetOpen} onClose={closeSheet} returnFocusTo={menuButton}>
+      <MobileHistorySheet open={sheetOpen} onClose={closeSheet} returnFocusTo={historyButton}>
         {sidebar(closeSheet)}
       </MobileHistorySheet>
     </div>

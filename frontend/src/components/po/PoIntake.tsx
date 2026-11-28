@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useAuth } from "@clerk/nextjs";
 import {
   ApiError,
@@ -16,7 +16,7 @@ import {
 import { prefersReducedMotion } from "@/lib/motion";
 import { ConfirmCard } from "./ConfirmCard";
 import { ShipmentCard } from "./ShipmentCard";
-import { SendIcon } from "./icons";
+import { SendIcon, SidebarIcon } from "./icons";
 import { blockingGaps, draftFromParse, draftTitle, restoreDraft, toConfirmRequest, type Draft } from "./draft";
 
 const EXAMPLE = "PO-1042 from Yantian Cookware, 2,000 × DO-5QT-RED Dutch ovens, ready Nov 1";
@@ -27,11 +27,41 @@ type Props = {
   onCreated: (id: number) => void;
   onChanged: () => void; // title or status changed, so the sidebar should refresh
   onNewOrder: () => void;
+  onOpenHistory: () => void; // phones: opens the history sheet
+  historyOpen: boolean;
+  historyButtonRef: RefObject<HTMLButtonElement | null>;
 };
+
+type HistoryButtonProps = { onOpen: () => void; open: boolean; buttonRef: RefObject<HTMLButtonElement | null> };
+
+// Phones only: the sidebar is a sheet there, opened from beside the heading.
+function HistoryButton({ onOpen, open, buttonRef }: HistoryButtonProps) {
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={onOpen}
+      aria-label="Order history"
+      aria-expanded={open}
+      className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-ink-900/10 px-3 text-[13px] text-ink-700 transition-colors duration-100 hover:bg-ink-50 active:bg-ink-100 lg:hidden"
+    >
+      <SidebarIcon />
+      History
+    </button>
+  );
+}
 
 // One order conversation: the user types a PO, checks what was read, and confirming opens a shipment.
 // Every message and draft edit is saved to the conversation so the history sidebar can reopen it.
-export function PoIntake({ conversationId, onCreated, onChanged, onNewOrder }: Props) {
+export function PoIntake({
+  conversationId,
+  onCreated,
+  onChanged,
+  onNewOrder,
+  onOpenHistory,
+  historyOpen,
+  historyButtonRef,
+}: Props) {
   const { getToken } = useAuth();
   const initialId = useRef(conversationId);
   const idRef = useRef(conversationId);
@@ -244,9 +274,12 @@ export function PoIntake({ conversationId, onCreated, onChanged, onNewOrder }: P
             <p className="text-[14px] text-ink-400">Loading order</p>
           ) : (
             <>
-              <h1 className="text-[28px] leading-tight font-medium tracking-[-0.01em] text-ink-900">
-                {loadState === "missing" ? "Order not found" : "Could not load this order"}
-              </h1>
+              <div className="flex items-start justify-between gap-4">
+                <h1 className="text-[28px] leading-tight font-medium tracking-[-0.01em] text-ink-900">
+                  {loadState === "missing" ? "Order not found" : "Could not load this order"}
+                </h1>
+                <HistoryButton onOpen={onOpenHistory} open={historyOpen} buttonRef={historyButtonRef} />
+              </div>
               <p className="mt-2 text-[15px] leading-relaxed text-ink-500">
                 {loadState === "missing"
                   ? "It may belong to another account, or the link is wrong."
@@ -269,9 +302,12 @@ export function PoIntake({ conversationId, onCreated, onChanged, onNewOrder }: P
   return (
     <section className="flex flex-1 flex-col px-6 pt-8 sm:px-12 lg:px-16">
       <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col">
-        <h1 className="text-[28px] leading-tight font-medium tracking-[-0.01em] text-ink-900">
-          {heading && heading !== "New order" ? heading : "New purchase order"}
-        </h1>
+        <div className="flex items-start justify-between gap-4">
+          <h1 className="text-[28px] leading-tight font-medium tracking-[-0.01em] text-ink-900">
+            {heading && heading !== "New order" ? heading : "New purchase order"}
+          </h1>
+          <HistoryButton onOpen={onOpenHistory} open={historyOpen} buttonRef={historyButtonRef} />
+        </div>
         {messages.length === 0 && (
           <p className="mt-2 text-[15px] leading-relaxed text-ink-500">
             Paste the PO or type its details. You check what was read before anything is saved.

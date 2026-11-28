@@ -1,4 +1,6 @@
-// A new order. The layout's Workspace renders it; this page only gives /dashboard a route.
-export default function NewOrderPage() {
-  return null;
+import { DashboardScreen } from "@/components/dashboard/DashboardScreen";
+
+// The Dashboard tab: every order by stage and on a deadline timeline.
+export default function DashboardPage() {
+  return <DashboardScreen />;
 }

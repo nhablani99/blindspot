@@ -147,3 +147,38 @@ export function getConversation(id: number, token: string | null) {
 export function patchConversation(id: number, patch: ConversationPatch, token: string | null) {
   return request<Conversation>("PATCH", `/api/conversations/${id}`, token, patch);
 }
+
+// ---------- Orders (dashboard) ----------
+
+export type OrderStage =
+  | "draft"
+  | "booked"
+  | "in_transit"
+  | "at_port"
+  | "customs_hold"
+  | "cleared"
+  | "out_for_delivery"
+  | "delivered";
+
+export type OrderTask = {
+  description: string;
+  party_name: string | null;
+  due_at: string;
+  status: "waiting" | "done" | "overdue" | "escalated";
+};
+
+export type OrderRow = {
+  conversation_id: number | null;
+  stage: OrderStage;
+  title: string;
+  po_number: string | null;
+  supplier_name: string | null;
+  units: number | null;
+  expected_ready_date: string | null; // YYYY-MM-DD
+  tasks: OrderTask[];
+};
+
+// Every order of the signed-in user: booked by ready date, then drafts.
+export function listOrders(token: string | null) {
+  return request<OrderRow[]>("GET", "/api/orders", token);
+}
