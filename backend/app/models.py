@@ -17,6 +17,7 @@ from typing import Optional
 
 from sqlalchemy import Column, DateTime
 from sqlalchemy import Enum as SAEnum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 
@@ -62,6 +63,23 @@ class ShipmentStatus(str, Enum):
     cleared = "cleared"
     out_for_delivery = "out_for_delivery"
     delivered = "delivered"
+
+
+class EventType(str, Enum):
+    eta_change = "eta_change"
+    vessel_change = "vessel_change"
+    customs_hold = "customs_hold"
+    customs_cleared = "customs_cleared"
+    document_received = "document_received"
+    pickup_confirmed = "pickup_confirmed"
+    delivered = "delivered"
+    other = "other"
+
+
+class ReviewStatus(str, Enum):
+    pending = "pending"
+    accepted = "accepted"
+    rejected = "rejected"
 
 
 # ---------- People & products ----------
@@ -163,3 +181,42 @@ class Attachment(SQLModel, table=True):
     filename: str
     extracted_text: Optional[str] = None
     extraction_method: Optional[str] = None  # "pdfplumber" or "claude"
+
+
+# ---------- Review flow ----------
+
+
+class Update(SQLModel, table=True):
+    """A PROPOSED change, waiting in the notification box."""
+
+    __tablename__ = "updates"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    # The source email must outlive the proposal it produced.
+    email_id: int = Field(foreign_key="emails.id", ondelete="RESTRICT", index=True)
+    shipment_id: Optional[int] = Field(default=None, foreign_key="shipments.id", ondelete="SET NULL", index=True)
+    event_type: EventType = Field(sa_column=text_enum(EventType))
+    summary: str  # shown in the notification
+    # Replace the whole dict to change it; in-place edits are not tracked.
+    extracted: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+    confidence: float
+    status: ReviewStatus = Field(
+        default=ReviewStatus.pending,
+        sa_column=text_enum(ReviewStatus, default=ReviewStatus.pending),
+    )
+    reviewed_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
+    created_at: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
+
+
+class TimelineEvent(SQLModel, table=True):
+    """An ACCEPTED fact, shown on the live tracking view."""
+
+    __tablename__ = "timeline_events"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE", index=True)
+    # Source link; unique so one accepted update yields exactly one fact.
+    update_id: Optional[int] = Field(
+        default=None, foreign_key="updates.id", ondelete="SET NULL", unique=True, index=True
+    )
+    event_type: EventType = Field(sa_column=text_enum(EventType))
+    description: str
+    occurred_at: datetime = Field(sa_type=DateTime(timezone=True))
