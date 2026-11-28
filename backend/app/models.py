@@ -82,6 +82,13 @@ class ReviewStatus(str, Enum):
     rejected = "rejected"
 
 
+class TaskStatus(str, Enum):
+    waiting = "waiting"
+    done = "done"
+    overdue = "overdue"
+    escalated = "escalated"  # too many reminders -> user must act
+
+
 # ---------- People & products ----------
 
 
@@ -220,3 +227,37 @@ class TimelineEvent(SQLModel, table=True):
     event_type: EventType = Field(sa_column=text_enum(EventType))
     description: str
     occurred_at: datetime = Field(sa_type=DateTime(timezone=True))
+
+
+# ---------- Task memory & outgoing messages ----------
+
+
+class Task(SQLModel, table=True):
+    __tablename__ = "tasks"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE", index=True)
+    party_id: int = Field(foreign_key="contacts.id", ondelete="RESTRICT", index=True)  # who we're waiting on
+    description: str  # "Pickup confirmation"
+    due_at: datetime = Field(sa_type=DateTime(timezone=True))
+    status: TaskStatus = Field(
+        default=TaskStatus.waiting,
+        sa_column=text_enum(TaskStatus, default=TaskStatus.waiting),
+    )
+    auto_followup: bool = True  # False = always ask the user first
+    reminder_count: int = 0
+    last_contacted_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class MessageSent(SQLModel, table=True):
+    __tablename__ = "messages_sent"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE", index=True)
+    recipient_id: int = Field(foreign_key="contacts.id", ondelete="RESTRICT", index=True)
+    # The send log outlives the task or update that prompted it.
+    task_id: Optional[int] = Field(default=None, foreign_key="tasks.id", ondelete="SET NULL", index=True)
+    update_id: Optional[int] = Field(default=None, foreign_key="updates.id", ondelete="SET NULL", index=True)
+    subject: str
+    body: str
+    auto_sent: bool  # True = memory agent sent it without asking
+    status: str = "draft"  # draft -> approved -> sent / failed
+    sent_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
