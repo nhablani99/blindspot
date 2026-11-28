@@ -102,6 +102,17 @@ body {
   animation: fade-rise 800ms var(--ease-out) 120ms both;
 }
 
+/* The source-email sheet slides in from the right edge it is attached to. */
+@keyframes sheet-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.sheet-in[open] {
+  animation: sheet-in var(--dur-enter) var(--ease-out);
+}
+
 /*
   Floating nav material: translucent paper the page scrolls under. Turns solid when the
   viewer asks for less transparency, and gets a firmer edge when they ask for more contrast.

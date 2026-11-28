@@ -3,8 +3,10 @@
 from datetime import UTC, date, datetime
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 from sqlmodel import select
 
+from app.checkpoint import checkpoint_serde
 from app.intake.graph import run_intake
 from app.intake.pdf import IntakeError
 from app.intake.sample_pdf import make_pdf
@@ -101,7 +103,9 @@ def seed_email(db, body, subject="Shipment update", user_id="user_a", message_id
 # emails are long before a run; the test's outer transaction still discards everything.
 def run(db, extractor, pdf_reader=None, user_id="user_a"):
     db.commit()
-    return run_intake(db, user_id, extractor=extractor, pdf_reader=pdf_reader or FakePdfReader())
+    return run_intake(
+        db, user_id, extractor=extractor, pdf_reader=pdf_reader or FakePdfReader(), checkpointer=InMemorySaver(serde=checkpoint_serde())
+    )
 
 
 # The "container rolled to next vessel" email links to PO-1042's shipment by its PO reference

@@ -195,7 +195,7 @@ export type NotificationItem = {
   shipment_id: number;
   conversation_id: number | null;
   extracted: Record<string, unknown>;
-  email: { subject: string; from_address: string; received_at: string; folder: string };
+  email: { id: number; subject: string; from_address: string; received_at: string; folder: string };
   link_method: string | null;
   link_confidence: number | null;
   check_closely: boolean;
@@ -210,27 +210,84 @@ export type ReviewResult = {
 
 export type IntakeRunResult = { processed: number; linked: number; unlinked: number; failed: number };
 
-// Window event fired whenever the pending count may have changed (review, inbox check).
-export const NOTIFICATIONS_CHANGED = "blindspot:notifications-changed";
+export type Decision = "accept" | "reject";
 
-// The user's pending updates, newest first.
-export function listNotifications(token: string | null) {
-  return request<NotificationItem[]>("GET", "/api/notifications", token);
+// Accept (apply to the shipment) or reject (leave it alone) a pending update.
+export function decideUpdate(id: number, decision: Decision, token: string | null) {
+  return request<ReviewResult>("POST", `/api/updates/${id}/decision`, token, { decision });
 }
 
-// How many updates wait for review.
-export function countNotifications(token: string | null) {
-  return request<{ pending: number }>("GET", "/api/notifications/count", token);
+export type EmailDetail = {
+  id: number;
+  from_address: string;
+  subject: string;
+  body: string;
+  folder: string;
+  received_at: string;
+  attachments: string[];
+};
+
+// The source email behind a notification.
+export function getEmail(id: number, token: string | null) {
+  return request<EmailDetail>("GET", `/api/emails/${id}`, token);
 }
 
-// Accept an update: it is applied to its shipment.
-export function acceptNotification(id: number, token: string | null) {
-  return request<ReviewResult>("POST", `/api/notifications/${id}/accept`, token);
+export type StreamHandlers = {
+  onSnapshot: (items: NotificationItem[]) => void;
+  onAdd: (item: NotificationItem) => void;
+  onRemove: (id: number) => void;
+};
+
+// Read the live notification stream until it ends or `signal` aborts. EventSource cannot send the
+// Clerk token as a header (and a token in the URL ends up in logs), so this reads the SSE body with
+// fetch. Resolves when the server closes the stream; the caller reconnects with a fresh token.
+export async function readNotificationStream(token: string | null, handlers: StreamHandlers, signal: AbortSignal) {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/notifications/stream`, {
+      headers: { Accept: "text/event-stream", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      signal,
+      cache: "no-store",
+    });
+  } catch {
+    if (signal.aborted) return;
+    throw new ApiError("Could not reach the server", 0);
+  }
+  if (!res.ok || !res.body) throw toApiError(res.status, await res.json().catch(() => null));
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      // sse-starlette ends lines with \r\n; a \r at the end of a chunk waits for the next one.
+      buffer = (buffer + value).replace(/\r\n|\r(?!$)/g, "\n");
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        dispatchEvent(buffer.slice(0, end), handlers);
+        buffer = buffer.slice(end + 2);
+      }
+    }
+  } catch (e) {
+    if (signal.aborted) return;
+    throw e;
+  }
 }
 
-// Reject an update: the shipment is left alone.
-export function rejectNotification(id: number, token: string | null) {
-  return request<ReviewResult>("POST", `/api/notifications/${id}/reject`, token);
+// Hand one SSE event block ("event: x" / "data: y" lines) to its handler; comments (pings) are skipped.
+function dispatchEvent(block: string, handlers: StreamHandlers) {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  }
+  if (!data.length) return;
+  const payload = JSON.parse(data.join("\n"));
+  if (event === "snapshot") handlers.onSnapshot(payload as NotificationItem[]);
+  else if (event === "notification") handlers.onAdd(payload as NotificationItem);
+  else if (event === "removed") handlers.onRemove((payload as { id: number }).id);
 }
 
 // Run the intake agent over unprocessed emails.
@@ -238,11 +295,11 @@ export function runIntake(token: string | null) {
   return request<IntakeRunResult>("POST", "/api/intake/run", token);
 }
 
-// MP3 of a notification's summary, read by ElevenLabs.
-export async function speakNotification(id: number, token: string | null): Promise<Blob> {
+// MP3 of an update's summary, read by ElevenLabs.
+export async function speakUpdate(id: number, token: string | null): Promise<Blob> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/api/notifications/${id}/speech`, {
+    res = await fetch(`${API_URL}/api/updates/${id}/speak`, {
       method: "POST",
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });

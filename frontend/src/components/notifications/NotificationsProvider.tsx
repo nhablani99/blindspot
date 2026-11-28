@@ -1,0 +1,87 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { readNotificationStream, type NotificationItem } from "@/lib/api";
+
+type NotificationsState = {
+  items: NotificationItem[] | null; // null until the first snapshot arrives
+  connected: boolean;
+  drop: (id: number) => void; // remove a card right away after a decision, before the stream says so
+  refresh: () => void; // reconnect now for a fresh snapshot (after an inbox check or a 409)
+};
+
+const NotificationsContext = createContext<NotificationsState | null>(null);
+
+const MAX_BACKOFF_MS = 30_000;
+
+// Resolve after `ms`, or as soon as `signal` aborts.
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+  });
+}
+
+// One live notification stream per tab, shared by the nav badge, the dashboard and Notifications.
+// The server ends each stream after a few minutes; this reconnects with a fresh Clerk token, and
+// backs off (1s, 2s, 4s ... 30s) while the server cannot be reached.
+export function NotificationsProvider({ children }: { children: ReactNode }) {
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const [items, setItems] = useState<NotificationItem[] | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [generation, setGeneration] = useState(0);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let failures = 0;
+
+    (async () => {
+      while (!signal.aborted) {
+        try {
+          await readNotificationStream(
+            await getToken(),
+            {
+              onSnapshot: (list) => {
+                failures = 0;
+                setConnected(true);
+                setItems(list);
+              },
+              // Newest first: each addition goes on top (the server sends a batch oldest first).
+              onAdd: (item) => setItems((list) => (list?.some((n) => n.id === item.id) ? list : [item, ...(list ?? [])])),
+              onRemove: (id) => setItems((list) => list?.filter((n) => n.id !== id) ?? null),
+            },
+            signal,
+          );
+        } catch {
+          failures += 1;
+          setConnected(false);
+        }
+        if (signal.aborted) return;
+        // At least a second even after a clean end, so a proxy that cuts streams short cannot cause a reconnect storm.
+        await wait(Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.max(0, failures - 1)), signal);
+      }
+    })();
+
+    return () => controller.abort();
+  }, [isLoaded, isSignedIn, getToken, generation]);
+
+  const drop = useCallback((id: number) => setItems((list) => list?.filter((n) => n.id !== id) ?? null), []);
+  const refresh = useCallback(() => setGeneration((g) => g + 1), []);
+
+  const value = useMemo<NotificationsState>(
+    // Signed out, nothing is shown even if a previous user's list is still in state.
+    () => ({ items: isSignedIn ? items : null, connected: Boolean(isSignedIn) && connected, drop, refresh }),
+    [isSignedIn, items, connected, drop, refresh],
+  );
+  return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;
+}
+
+// The live pending updates and the controls around them.
+export function useNotifications(): NotificationsState {
+  const value = useContext(NotificationsContext);
+  if (!value) throw new Error("useNotifications must be used inside NotificationsProvider");
+  return value;
+}

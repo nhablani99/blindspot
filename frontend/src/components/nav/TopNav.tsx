@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { UserButton, useAuth } from "@clerk/nextjs";
-import { NOTIFICATIONS_CHANGED, countNotifications, listConversations } from "@/lib/api";
+import { listConversations } from "@/lib/api";
+import { useNotifications } from "@/components/notifications/NotificationsProvider";
 import { BellIcon, PlusIcon } from "@/components/po/icons";
 
 type Tab = "home" | "dashboard" | "orders" | "notifications";
@@ -45,26 +46,9 @@ function NavItem({ href, number, current, children, badge = 0, className = "inli
   );
 }
 
-// Pending reviews for the badge; refreshed whenever a page says the count may have changed.
+// Pending reviews for the badge, from the live notification stream.
 function useNotificationCount(): number {
-  const { getToken, isLoaded } = useAuth();
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    if (!isLoaded) return;
-    let cancelled = false;
-    const load = () =>
-      getToken()
-        .then(countNotifications)
-        .then((r) => !cancelled && setCount(r.pending))
-        .catch(() => {}); // a missing badge is better than a broken nav
-    void load();
-    window.addEventListener(NOTIFICATIONS_CHANGED, load);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(NOTIFICATIONS_CHANGED, load);
-    };
-  }, [isLoaded, getToken]);
-  return count;
+  return useNotifications().items?.length ?? 0;
 }
 
 // The most recent order, so "Orders" reopens where the user left off; a new order when there are none.

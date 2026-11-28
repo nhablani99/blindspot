@@ -6,6 +6,7 @@ import { useAuth } from "@clerk/nextjs";
 import { listOrders, type OrderRow } from "@/lib/api";
 import { StatusMark } from "@/components/history/StatusMark";
 import { TopNav } from "@/components/nav/TopNav";
+import { NeedsReview } from "./NeedsReview";
 import { OrdersTable } from "./OrdersTable";
 import { Timeline } from "./Timeline";
 import { UpcomingList } from "./UpcomingList";
@@ -47,6 +48,8 @@ export function DashboardScreen() {
         <p className="mt-2 text-[15px] leading-relaxed text-ink-500">
           Every order&apos;s deadlines, from two weeks back to six weeks ahead
         </p>
+
+        <NeedsReview />
 
         {failed ? (
           <p role="status" className="mt-10 text-[14px] text-sodium-ink">
