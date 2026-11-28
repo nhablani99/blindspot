@@ -1,9 +1,10 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth import require_user
 from app.checkpoint import close_checkpointer, get_checkpointer
 from app.config import settings
 from app.comms.routes import router as comms_router
@@ -50,3 +51,9 @@ app.add_middleware(
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+# Return the signed-in user's Clerk id; a cheap way to check that a session token is accepted.
+@app.get("/api/me")
+def me(user_id: str = Depends(require_user)) -> dict[str, str]:
+    return {"user_id": user_id}
