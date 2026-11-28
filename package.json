@@ -1,5 +1,0 @@
-{
-	"dependencies": {
-		"@clerk/nextjs": "^7.10.10"
-	}
-}
