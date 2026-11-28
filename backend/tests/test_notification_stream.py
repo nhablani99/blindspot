@@ -11,8 +11,10 @@ from pydantic import BaseModel
 from app.auth import require_user
 from app.config import settings
 from app.main import app
-from app.notifications.routes import StreamTiming, get_session_factory, get_stream_timing
+from app.notifications.decisions import accept_update
+from app.notifications.routes import StreamTiming, get_session_factory, get_stream_timing, shipment_versions
 from app.notifications.stream import notification_events
+from app.models import EventType
 from tests.test_notifications import seed_update
 
 
@@ -73,6 +75,62 @@ def test_new_updates_arrive_oldest_first():
 # Nothing changes, nothing is sent (the keep-alive ping is sse-starlette's job).
 def test_quiet_polls_send_nothing():
     assert len(collect([[A], [A], [A]])) == 1
+
+
+# ---------- Shipment changes (pure) ----------
+
+
+# Collect the shipment_updated events when each poll returns the next versions in `versions`.
+def collect_versions(versions: list[dict[int, tuple]]) -> list[dict]:
+    answers = iter(versions)
+
+    # No pending updates in these tests; only the versions move.
+    async def fetch() -> list[Item]:
+        return []
+
+    # The next shipment versions, as the database would return them.
+    async def fetch_versions() -> dict[int, tuple]:
+        return next(answers)
+
+    # No waiting between polls in tests.
+    async def no_wait(_: float) -> None:
+        return None
+
+    async def run() -> list[dict]:
+        events = notification_events(fetch, poll_seconds=3, polls=len(versions) - 1, sleep=no_wait, fetch_versions=fetch_versions)
+        return [e async for e in events if e["event"] == "shipment_updated"]
+
+    return anyio.run(run)
+
+
+# A shipment whose version moves is announced once, by id; the versions seen at connect are not.
+def test_changed_shipment_is_announced_once():
+    events = collect_versions([{1: ("t0", 0), 2: ("t0", 0)}, {1: ("t0", 1), 2: ("t0", 0)}, {1: ("t0", 1), 2: ("t0", 0)}])
+    assert [json.loads(e["data"]) for e in events] == [{"shipment_id": 1}]
+
+
+# A shipment that appears mid-stream (a PO confirmed in another tab) is announced too.
+def test_new_shipment_is_announced():
+    events = collect_versions([{1: ("t0", 0)}, {1: ("t0", 0), 7: ("t1", 0)}])
+    assert [json.loads(e["data"]) for e in events] == [{"shipment_id": 7}]
+
+
+# Several shipments changing in one poll each get an event, in id order.
+def test_several_changes_in_one_poll_arrive_in_id_order():
+    events = collect_versions([{1: ("t0", 0), 2: ("t0", 0)}, {1: ("t1", 0), 2: ("t0", 3)}])
+    assert [json.loads(e["data"])["shipment_id"] for e in events] == [1, 2]
+
+
+# Accepting an update moves its shipment's version, even when no shipment column changes,
+# and leaves other users' shipments out.
+def test_accepting_an_update_moves_the_shipment_version(db):
+    update, shipment = seed_update(db, event_type=EventType.document_received, extracted={})
+    seed_update(db, po_number="PO-9", user_id="user_b")
+    before = shipment_versions(db, "user_a")
+    assert list(before) == [shipment.id]
+    accept_update(db, update)
+    db.flush()
+    assert shipment_versions(db, "user_a")[shipment.id] != before[shipment.id]
 
 
 # ---------- The endpoint ----------

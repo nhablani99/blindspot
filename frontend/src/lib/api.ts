@@ -183,6 +183,62 @@ export function listOrders(token: string | null) {
   return request<OrderRow[]>("GET", "/api/orders", token);
 }
 
+// ---------- Shipments (live tracking) ----------
+
+export type ShipmentStatus = Exclude<OrderStage, "draft">;
+
+export type ShipmentCard = {
+  id: number;
+  po_number: string;
+  product: string | null; // the PO line with the most units
+  more_products: number;
+  status: ShipmentStatus;
+  current_eta: string | null; // YYYY-MM-DD
+};
+
+export type TimelineEntry = {
+  id: number;
+  event_type: string;
+  description: string;
+  occurred_at: string;
+  email_id: number | null;
+};
+
+export type OpenTask = {
+  id: number;
+  description: string;
+  party_name: string | null;
+  due_at: string;
+  status: "waiting" | "overdue" | "escalated";
+};
+
+export type ShipmentDetail = {
+  id: number;
+  po_number: string;
+  supplier_name: string;
+  status: ShipmentStatus;
+  current_eta: string | null; // YYYY-MM-DD
+  last_free_day: string | null; // YYYY-MM-DD
+  vessel: string | null;
+  container_no: string | null;
+  booking_no: string | null;
+  bl_no: string | null;
+  updated_at: string;
+  items: { name: string; quantity: number }[];
+  timeline_events: TimelineEntry[]; // newest first
+  tasks: OpenTask[]; // open only, soonest due first
+};
+
+// The signed-in user's shipments: soonest ETA first, undated last.
+export function listShipments(token: string | null) {
+  return request<ShipmentCard[]>("GET", "/api/shipments", token);
+}
+
+// One shipment with its facts, timeline and open tasks.
+export function getShipment(id: number, token: string | null) {
+  return request<ShipmentDetail>("GET", `/api/shipments/${id}`, token);
+}
+
 // ---------- Notifications (pending updates) ----------
 
 export type NotificationItem = {
@@ -236,6 +292,7 @@ export type StreamHandlers = {
   onSnapshot: (items: NotificationItem[]) => void;
   onAdd: (item: NotificationItem) => void;
   onRemove: (id: number) => void;
+  onShipmentUpdated?: (shipmentId: number) => void;
 };
 
 // Read the live notification stream until it ends or `signal` aborts. EventSource cannot send the
@@ -288,6 +345,7 @@ function dispatchEvent(block: string, handlers: StreamHandlers) {
   if (event === "snapshot") handlers.onSnapshot(payload as NotificationItem[]);
   else if (event === "notification") handlers.onAdd(payload as NotificationItem);
   else if (event === "removed") handlers.onRemove((payload as { id: number }).id);
+  else if (event === "shipment_updated") handlers.onShipmentUpdated?.((payload as { shipment_id: number }).shipment_id);
 }
 
 // Run the intake agent over unprocessed emails.
