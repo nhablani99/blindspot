@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     # Speech-to-text model for the assistant's mic (the model ElevenLabs' examples use).
     elevenlabs_stt_model_id: str = "scribe_v2"
 
+    # Embeddings for the assistant's semantic email search. Without a key, search is keyword-only.
+    voyage_api_key: str | None = None
+    voyage_model: str = "voyage-4"  # Voyage's general-purpose model; 1024 dimensions by default
+
     # Automatic reminders (app/agents/). Without a key, reminders are not sent (and not logged as sent).
     resend_api_key: str | None = None
     # Must be on a domain verified in Resend; resend.dev only delivers to the Resend account's own address.
