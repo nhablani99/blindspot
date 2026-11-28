@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { listOrders, listShipments, type OrderRow, type ShipmentCard } from "@/lib/api";
+import { AssistantPanel } from "@/components/assistant/AssistantPanel";
 import { StatusMark } from "@/components/history/StatusMark";
 import { TopNav } from "@/components/nav/TopNav";
 import { useNotifications } from "@/components/notifications/NotificationsProvider";
@@ -25,6 +26,7 @@ export function DashboardScreen() {
   const [data, setData] = useState<{ orders: OrderRow[]; now: Date } | null>(null);
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<"chart" | "table">("chart");
+  const [asking, setAsking] = useState(false);
   const orders = data?.orders ?? null;
 
   // Load the shipment cards and every order. A reload that fails keeps what is already shown.
@@ -65,10 +67,23 @@ export function DashboardScreen() {
       <TopNav current="dashboard" />
 
       <main className="mx-auto w-full max-w-[1280px] px-6 pt-12 sm:px-8 sm:pt-16">
-        <h1 className="text-[32px] leading-tight font-medium tracking-[-0.02em] text-ink-900 sm:text-[40px]">Dashboard</h1>
-        <p className="mt-2 text-[15px] leading-relaxed text-ink-500">
-          Where every shipment is now, and each order&apos;s deadlines from two weeks back to six weeks ahead
-        </p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-[32px] leading-tight font-medium tracking-[-0.02em] text-ink-900 sm:text-[40px]">Dashboard</h1>
+            <p className="mt-2 text-[15px] leading-relaxed text-ink-500">
+              Where every shipment is now, and each order&apos;s deadlines from two weeks back to six weeks ahead
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAsking(true)}
+            aria-haspopup="dialog"
+            className="h-10 shrink-0 rounded-full border border-ink-900/10 bg-white px-4 text-[14px] text-ink-900 transition-[background-color,transform] duration-100 hover:bg-ink-50 active:scale-[0.97]"
+          >
+            Ask
+          </button>
+        </div>
+        {asking && <AssistantPanel onClose={() => setAsking(false)} />}
 
         <NeedsReview />
 

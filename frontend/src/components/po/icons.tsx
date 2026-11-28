@@ -78,3 +78,13 @@ export function SendIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+// Microphone, for asking the assistant by voice.
+export function MicIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="5.75" y="2" width="4.5" height="7.5" rx="2.25" />
+      <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2" />
+    </svg>
+  );
+}
