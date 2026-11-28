@@ -65,7 +65,9 @@ export function ShipmentPreview() {
       };
 
       if (prefersReducedMotion()) {
+        // Static "after" state, faded in rather than slid in.
         showLate();
+        gsap.fromTo(q("[data-card]"), { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.2, ease: "power1.out" });
         return;
       }
 
@@ -88,6 +90,13 @@ export function ShipmentPreview() {
           .to(q(`[data-from="${name}"]`), { yPercent: -100, autoAlpha: 0, duration: 0.45, ease: EASE }, 0)
           .to(q(`[data-to="${name}"]`), { yPercent: 0, autoAlpha: 1, duration: 0.45, ease: EASE }, 0.05);
 
+      // The exact reverse of roll(): values leave the way they came in.
+      const rollBack = (name: string) =>
+        gsap
+          .timeline()
+          .to(q(`[data-to="${name}"]`), { yPercent: 100, autoAlpha: 0, duration: 0.45, ease: EASE }, 0)
+          .to(q(`[data-from="${name}"]`), { yPercent: 0, autoAlpha: 1, duration: 0.45, ease: EASE }, 0.05);
+
       const loop = gsap.timeline({ repeat: -1, paused: true, defaults: { ease: EASE } });
       loop
         .call(showOnTrack, [], 0)
@@ -106,22 +115,44 @@ export function ShipmentPreview() {
         .add(roll("warehouse"), T_EMAIL + 1.65)
         // 4. The impact engine flags the stockout.
         .to(q("[data-impact]"), { autoAlpha: 1, y: 0, duration: 0.6 }, T_EMAIL + 2.2)
-        .to(q("[data-toast]"), { autoAlpha: 0, y: -4, duration: 0.4 }, T_EMAIL + 4.2)
-        // 5. Hold, then fade back so the next loop starts clean.
+        // The email slides down into the card it just updated.
+        .to(q("[data-toast]"), { autoAlpha: 0, y: 12, duration: 0.45 }, T_EMAIL + 4.2)
+        // 5. Hold, then rewind along the same paths so the next loop starts clean.
         .to(q("[data-impact]"), { autoAlpha: 0, y: 8, duration: 0.5 }, T_RESET)
-        .to(q("[data-gap-fill]"), { autoAlpha: 0, duration: 0.5 }, T_RESET)
-        .to(q("[data-to]"), { autoAlpha: 0, duration: 0.4 }, T_RESET)
-        .to(q("[data-from]"), { yPercent: 0, autoAlpha: 1, duration: 0.45 }, T_RESET + 0.2)
-        .to(q("[data-strike]"), { scaleX: 0, duration: 0.4 }, T_RESET)
-        .to(q("[data-old-date]"), { autoAlpha: 0, duration: 0.4 }, T_RESET)
-        .to(q("[data-arrive-dot]"), { backgroundColor: INK_200, duration: 0.5 }, T_RESET)
+        .add(rollBack("warehouse"), T_RESET + 0.1)
+        .add(rollBack("customs"), T_RESET + 0.2)
+        .to(q("[data-strike]"), { scaleX: 0, duration: 0.3 }, T_RESET + 0.2)
+        .to(q("[data-old-date]"), { autoAlpha: 0, duration: 0.3 }, T_RESET + 0.3)
+        .add(rollBack("arrive"), T_RESET + 0.3)
+        .add(rollBack("status"), T_RESET + 0.4)
+        .to(q("[data-arrive-dot]"), { backgroundColor: INK_200, duration: 0.3 }, T_RESET + 0.4)
+        .to(q("[data-gap-fill]"), { scaleY: 0, duration: 0.6 }, T_RESET + 0.4)
         .to({}, { duration: LOOP - T_RESET - 0.5 }, T_RESET + 0.5);
+
+      // The loop pauses while hovered (so it can be read) or off-screen.
+      let hovered = false;
+      let visible = true;
+      let entered = false;
+      const sync = () => (entered && !hovered && visible ? loop.play() : loop.pause());
+      const el = root.current!;
+      const onEnter = () => ((hovered = true), sync());
+      const onLeave = () => ((hovered = false), sync());
+      el.addEventListener("pointerenter", onEnter);
+      el.addEventListener("pointerleave", onLeave);
+      const io = new IntersectionObserver(([entry]) => ((visible = entry.isIntersecting), sync()));
+      io.observe(el);
 
       // Entrance once, then the loop takes over.
       gsap
-        .timeline({ defaults: { ease: EASE }, delay: 0.3, onComplete: () => void loop.play() })
+        .timeline({ defaults: { ease: EASE }, delay: 0.3, onComplete: () => ((entered = true), sync()) })
         .from(q("[data-card]"), { y: 24, autoAlpha: 0, duration: DUR_ENTER })
         .from(q("[data-row]"), { y: 8, autoAlpha: 0, duration: 0.45, stagger: 0.06 }, "-=0.5");
+
+      return () => {
+        el.removeEventListener("pointerenter", onEnter);
+        el.removeEventListener("pointerleave", onLeave);
+        io.disconnect();
+      };
     },
     { scope: root },
   );
