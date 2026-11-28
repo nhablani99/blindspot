@@ -1,4 +1,11 @@
-"""What accepting an update does to its shipment. Only facts the email stated are applied."""
+"""What accepting an update does to its shipment. Only facts the email stated are applied.
+
+An update is authoritative when it announces a change (rolled vessel, new ETA, customs, delivery)
+and its email is newer than the last change already accepted for the shipment. Only an
+authoritative update may overwrite the ETA, vessel or status. Anything else (an invoice that
+merely mentions the original vessel, or an old change accepted late) can only fill blanks, and a
+clash is reported instead of applied, so accepting never moves a shipment backwards.
+"""
 
 from dataclasses import dataclass, field
 from datetime import date
@@ -16,6 +23,11 @@ _STATUS_FOR_EVENT = {
 
 _IDS = ("container_no", "booking_no", "bl_no")
 
+# Events that announce a change to where the cargo is or when it arrives.
+CHANGE_EVENTS = frozenset(
+    {EventType.vessel_change, EventType.eta_change, EventType.customs_hold, EventType.customs_cleared, EventType.delivered}
+)
+
 
 @dataclass
 class Applied:
@@ -31,19 +43,29 @@ def _date(value: Any) -> Optional[date]:
         return None
 
 
-# Apply an accepted update's facts to the shipment; existing different IDs are kept and reported.
-def apply_update(shipment: Shipment, event_type: EventType, extracted: dict[str, Any]) -> Applied:
+# Set a field the shipment lacks, overwrite it when allowed, or record the clash.
+def _set(shipment: Shipment, name: str, value: Any, shown: str, *, may_overwrite: bool, applied: Applied) -> None:
+    current = getattr(shipment, name)
+    if value is None or value == current:
+        return
+    if current is not None and not may_overwrite:
+        kept = current.isoformat() if isinstance(current, date) else str(current)
+        applied.conflicts.append({"field": name, "kept": kept, "ignored": shown})
+        return
+    setattr(shipment, name, value)
+    applied.changes[name] = shown
+
+
+# Apply an accepted update's facts to the shipment. Only an authoritative update (see module doc)
+# may overwrite ETA, vessel or status; IDs are never overwritten.
+def apply_update(shipment: Shipment, event_type: EventType, extracted: dict[str, Any], *, authoritative: bool) -> Applied:
     applied = Applied()
 
     eta = _date(extracted.get("new_eta"))
-    if eta and eta != shipment.current_eta:
-        shipment.current_eta = eta
-        applied.changes["current_eta"] = eta.isoformat()
+    _set(shipment, "current_eta", eta, eta.isoformat() if eta else "", may_overwrite=authoritative, applied=applied)
 
-    vessel = extracted.get("vessel")
-    if vessel and vessel != shipment.vessel:
-        shipment.vessel = vessel
-        applied.changes["vessel"] = vessel
+    vessel = extracted.get("vessel") or None
+    _set(shipment, "vessel", vessel, vessel or "", may_overwrite=authoritative, applied=applied)
 
     for name in _IDS:
         value = extracted.get(name)
@@ -58,7 +80,7 @@ def apply_update(shipment: Shipment, event_type: EventType, extracted: dict[str,
             applied.changes[name] = value
 
     status = _STATUS_FOR_EVENT.get(event_type)
-    if status and status != shipment.status:
+    if status and authoritative and status != shipment.status:
         shipment.status = status
         applied.changes["status"] = status.value
 

@@ -34,7 +34,12 @@ function describeAccept(po: string, r: ReviewResult): string {
           ? `status ${value.replace(/_/g, " ")}`
           : `${FIELD_WORDS[field] ?? field} ${value}`,
   );
-  const clashes = r.conflicts.map((c) => `kept ${FIELD_WORDS[c.field] ?? c.field} ${c.kept}; the email said ${c.ignored}`);
+  // An older or passing mention did not overwrite what the shipment already knows; say what was kept.
+  const shown = (field: string, value: string) => (field === "current_eta" ? shortDay(value) : value);
+  const word = (field: string) => (field === "current_eta" ? "ETA" : (FIELD_WORDS[field] ?? field));
+  const clashes = r.conflicts.map(
+    (c) => `kept ${word(c.field)} ${shown(c.field, c.kept)}; the email said ${shown(c.field, c.ignored)}`,
+  );
   return [`Accepted ${po}`, ...(parts.length ? parts : ["nothing on the shipment needed changing"]), ...clashes].join(" · ");
 }
 

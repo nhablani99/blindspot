@@ -15,7 +15,7 @@ from app.auth import require_user
 from app.config import settings
 from app.db import get_session
 from app.models import Email, EventType, IntakeConversation, PurchaseOrder, ReviewStatus, Shipment, TimelineEvent, Update
-from app.notifications.review import apply_update
+from app.notifications.review import CHANGE_EVENTS, apply_update
 from app.notifications.speech import ElevenLabsSpeaker, Speaker, SpeechError
 
 logger = logging.getLogger(__name__)
@@ -134,7 +134,14 @@ def _reviewable(session: Session, user_id: str, update_id: int) -> tuple[Update,
 @router.post("/{update_id}/accept", response_model=ReviewResult)
 def accept(update_id: int, user_id: str = Depends(require_user), session: Session = Depends(get_session)) -> ReviewResult:
     update, email, shipment = _reviewable(session, user_id, update_id)
-    applied = apply_update(shipment, update.event_type, update.extracted)
+    # The newest change already accepted for this shipment; an older one may not undo it.
+    last_change = session.exec(
+        select(func.max(TimelineEvent.occurred_at)).where(
+            TimelineEvent.shipment_id == shipment.id, TimelineEvent.event_type.in_(CHANGE_EVENTS)
+        )
+    ).one()
+    authoritative = update.event_type in CHANGE_EVENTS and (last_change is None or email.received_at >= last_change)
+    applied = apply_update(shipment, update.event_type, update.extracted, authoritative=authoritative)
     update.status, update.reviewed_at = ReviewStatus.accepted, datetime.now(UTC)
     session.add_all(
         [

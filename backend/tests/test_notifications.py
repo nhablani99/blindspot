@@ -207,3 +207,83 @@ def test_reviewing_someone_elses_update_returns_404(as_user, db, action):
     db.refresh(update)
     assert update.status == ReviewStatus.pending
 
+
+# ---------- Accept never moves a shipment backwards ----------
+
+
+# Seed an update whose email was received at the given moment.
+def seed_update_at(db, received_at, **kwargs):
+    update, shipment = seed_update(db, **kwargs)
+    from app.models import Email
+
+    email = db.get(Email, update.email_id)
+    email.received_at = received_at
+    db.add(email)
+    db.flush()
+    return update, shipment
+
+
+NOV_2 = datetime(2026, 11, 2, 9, 30, tzinfo=UTC)
+NOV_27 = datetime(2026, 11, 27, 22, 10, tzinfo=UTC)
+NOV_28 = datetime(2026, 11, 28, 1, 40, tzinfo=UTC)
+
+
+# The reported bug: an older invoice that merely mentions the original vessel must not overwrite
+# the vessel set by an accepted "rolled to MSC Aurora" change; the clash is reported instead.
+def test_document_mentioning_a_vessel_does_not_overwrite_it(as_user, db):
+    client = as_user("user_a")
+    rolled, shipment = seed_update_at(db, NOV_2, event_type=EventType.vessel_change, extracted={"vessel": "MSC Aurora", "new_eta": "2026-11-24"})
+    client.post(f"/api/notifications/{rolled.id}/accept")
+    invoice, _ = seed_update_at(
+        db, datetime(2026, 10, 29, tzinfo=UTC), shipment=shipment, event_type=EventType.document_received,
+        extracted={"vessel": "MSC Lena", "bl_no": "MAEU123456789"},
+    )
+    body = client.post(f"/api/notifications/{invoice.id}/accept").json()
+    db.refresh(shipment)
+    assert shipment.vessel == "MSC Aurora"
+    assert shipment.bl_no == "MAEU123456789"  # blanks are still filled
+    assert {"field": "vessel", "kept": "MSC Aurora", "ignored": "MSC Lena"} in body["conflicts"]
+
+
+# A document may still fill a vessel or ETA the shipment does not have yet.
+def test_document_fills_a_blank_vessel_and_eta(as_user, db):
+    update, shipment = seed_update(db, event_type=EventType.document_received, extracted={"vessel": "MSC Lena", "new_eta": "2026-11-15"})
+    as_user("user_a").post(f"/api/notifications/{update.id}/accept")
+    db.refresh(shipment)
+    assert (shipment.vessel, shipment.current_eta) == ("MSC Lena", date(2026, 11, 15))
+
+
+# An older change accepted after a newer one cannot undo it: the newer ETA stays, the clash is reported.
+def test_older_change_accepted_late_does_not_undo_a_newer_one(as_user, db):
+    client = as_user("user_a")
+    rolled, shipment = seed_update_at(db, NOV_2, event_type=EventType.vessel_change, extracted={"vessel": "MSC Aurora", "new_eta": "2026-11-24"})
+    delay, _ = seed_update_at(db, NOV_27, shipment=shipment, event_type=EventType.eta_change, extracted={"new_eta": "2026-11-27"})
+    client.post(f"/api/notifications/{delay.id}/accept")
+    body = client.post(f"/api/notifications/{rolled.id}/accept").json()
+    db.refresh(shipment)
+    assert shipment.current_eta == date(2026, 11, 27)
+    assert shipment.vessel == "MSC Aurora"  # the vessel was blank, so it is filled
+    assert {"field": "current_eta", "kept": "2026-11-27", "ignored": "2026-11-24"} in body["conflicts"]
+
+
+# A newer change still replaces an older one.
+def test_newer_change_replaces_an_older_one(as_user, db):
+    client = as_user("user_a")
+    rolled, shipment = seed_update_at(db, NOV_2, event_type=EventType.vessel_change, extracted={"vessel": "MSC Aurora", "new_eta": "2026-11-24"})
+    client.post(f"/api/notifications/{rolled.id}/accept")
+    delay, _ = seed_update_at(db, NOV_27, shipment=shipment, event_type=EventType.eta_change, extracted={"new_eta": "2026-11-27"})
+    body = client.post(f"/api/notifications/{delay.id}/accept").json()
+    db.refresh(shipment)
+    assert shipment.current_eta == date(2026, 11, 27)
+    assert body["applied"] == {"current_eta": "2026-11-27"}
+
+
+# Status follows the same rule: an older customs hold accepted after a newer clearance does not re-hold it.
+def test_older_customs_hold_does_not_undo_a_newer_clearance(as_user, db):
+    client = as_user("user_a")
+    hold, shipment = seed_update_at(db, NOV_27, event_type=EventType.customs_hold, extracted={})
+    cleared, _ = seed_update_at(db, NOV_28, shipment=shipment, event_type=EventType.customs_cleared, extracted={})
+    client.post(f"/api/notifications/{cleared.id}/accept")
+    client.post(f"/api/notifications/{hold.id}/accept")
+    db.refresh(shipment)
+    assert shipment.status == ShipmentStatus.cleared
