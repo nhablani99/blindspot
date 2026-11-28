@@ -1,6 +1,6 @@
-import { redirect } from "next/navigation";
+import { HomeScreen } from "@/components/home/HomeScreen";
 
-// The dashboard is the signed-in home; `/` only forwards there.
+// Signed-in home, where sign-in lands: navigation plus an overview of orders.
 export default function Home() {
-  redirect("/dashboard");
+  return <HomeScreen />;
 }

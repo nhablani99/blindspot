@@ -33,10 +33,11 @@ test("1. sign up with a new email, verify, land on /dashboard", async ({ page })
   }
 });
 
-test("2. sign in with correct credentials lands on /dashboard", async ({ page }) => {
+test("2. sign in with correct credentials lands on the home page", async ({ page }) => {
   await page.goto("/sign-in");
   await signInThroughForm(page, USER.email, USER.password);
-  await expectPath(page, "/dashboard");
+  await expectPath(page, "/");
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 });
 
 test("3. sign in with wrong password shows an error and stays on sign-in", async ({ page }) => {

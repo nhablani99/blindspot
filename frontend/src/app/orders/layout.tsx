@@ -13,10 +13,10 @@ function WorkspaceShell() {
   );
 }
 
-// The workspace lives here, not in the pages, so it survives moving between /dashboard and
-// /dashboard/{id}; the pages only mark which order the URL points at. It reads the URL, so with
+// The workspace lives here, not in the pages, so it survives moving between /orders and
+// /orders/{id}; the pages only mark which order the URL points at. It reads the URL, so with
 // cacheComponents it must sit behind Suspense.
-export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
+export default function OrdersLayout({ children }: LayoutProps<"/orders">) {
   return (
     <>
       <Suspense fallback={<WorkspaceShell />}>
