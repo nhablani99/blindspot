@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     # The example voice in ElevenLabs' text-to-speech docs; change it to any voice id on your account.
     elevenlabs_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"
     elevenlabs_model_id: str = "eleven_multilingual_v2"  # the documented default model
+    # Speech-to-text model for the assistant's mic (the model ElevenLabs' examples use).
+    elevenlabs_stt_model_id: str = "scribe_v2"
 
     # Automatic reminders (app/agents/). Without a key, reminders are not sent (and not logged as sent).
     resend_api_key: str | None = None
