@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { ApiError, getShipment, type OpenTask, type ShipmentDetail, type TimelineEntry } from "@/lib/api";
+import { ApiError, getShipment, type OpenTask, type ProductImpact, type ShipmentDetail, type TimelineEntry } from "@/lib/api";
 import { TopNav } from "@/components/nav/TopNav";
 import { useNotifications } from "@/components/notifications/NotificationsProvider";
 import { EmailSheet } from "@/components/notifications/EmailSheet";
 import { parseDay, shortDate } from "@/components/dashboard/deadlines";
+import { RiskBadge } from "./RiskBadge";
 import { RouteBar } from "./RouteBar";
-import { EVENT_LABEL, lastFreeDayCountdown, STATUS_LABEL } from "./tracking";
+import { ACTION_LABEL, EVENT_LABEL, impactFigures, lastFreeDayCountdown, STATUS_LABEL } from "./tracking";
 
 type Loaded = { shipment: ShipmentDetail; now: Date };
 
@@ -92,6 +93,72 @@ function KeyFacts({ shipment, now }: Loaded) {
             ))}
           </ul>
         </div>
+      )}
+    </section>
+  );
+}
+
+// One product's forecast: its risk, the dates and gap, why it matters, and what to do about it.
+function ImpactRow({ product }: { product: ProductImpact }) {
+  return (
+    <li className="py-4" data-testid={`impact-${product.product_id}`}>
+      <div className="flex items-start justify-between gap-4">
+        <p className="min-w-0 pt-0.5 text-[14px] font-medium break-words text-ink-900">{product.name}</p>
+        <RiskBadge level={product.risk_level} />
+      </div>
+      {product.stockout_date && (
+        // Each figure stays whole when the line wraps on a narrow screen; it may break at the separators.
+        <p className="mt-1 font-mono text-[12px] text-ink-500 tabular-nums">
+          {impactFigures(product).map((f, i) => (
+            <Fragment key={f}>
+              {i > 0 && " · "}
+              <span className="whitespace-nowrap">{f}</span>
+            </Fragment>
+          ))}
+        </p>
+      )}
+      <p className="mt-2 text-[14px] leading-snug text-ink-700">{product.explanation}</p>
+      {product.suggested_actions.length > 0 && (
+        <div className="mt-3">
+          <h4 className="text-[12px] text-ink-500">Suggested</h4>
+          <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+            {product.suggested_actions.map((a) => (
+              <li key={a} className="text-[13px] text-ink-900 before:mr-1.5 before:text-ink-400 before:content-['→']">
+                {ACTION_LABEL[a] ?? a}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </li>
+  );
+}
+
+// Whether stock lasts until this shipment can be sold, per product, worst first.
+function Impact({ shipment }: { shipment: ShipmentDetail }) {
+  return (
+    <section aria-labelledby="impact" className={`${CARD} p-6`} data-testid="impact-panel">
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 id="impact" className="text-[15px] font-medium text-ink-900">
+          Stock impact
+        </h2>
+        {shipment.impact_assessed_at && (
+          <p className="text-[12px] text-ink-400">
+            Forecast <time dateTime={shipment.impact_assessed_at} className="font-mono tabular-nums">{shortDate(new Date(shipment.impact_assessed_at))}</time>
+          </p>
+        )}
+      </div>
+      {shipment.impact.length === 0 ? (
+        <div className="mt-4 rounded-[12px] border border-dashed border-ink-900/[0.16] p-6">
+          <p className="text-[15px] text-ink-900">No stock forecast yet</p>
+          <p className="mt-2 text-[13px] text-ink-500">It appears once an update for this shipment is accepted.</p>
+        </div>
+      ) : (
+        <ul className="mt-2 divide-y divide-ink-900/[0.06]">
+          {shipment.impact.map((p) => (
+            <ImpactRow key={p.product_id} product={p} />
+          ))}
+        </ul>
       )}
     </section>
   );
@@ -256,6 +323,7 @@ export function ShipmentScreen({ id }: { id: number }) {
 
             <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
               <div className="order-2 flex flex-col gap-8 lg:order-1">
+                <Impact shipment={s} />
                 <Timeline events={s.timeline_events} onOpenEmail={setOpenEmail} />
                 <Tasks tasks={s.tasks} />
               </div>
