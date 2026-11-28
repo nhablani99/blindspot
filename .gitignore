@@ -1,0 +1,21 @@
+# Planning docs kept local
+*.pdf
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+
+# Dependencies / envs
+node_modules/
+venv/
+.venv/
+myenv/
+__pycache__/
+
+# Build / OS
+dist/
+build/
+.DS_Store
