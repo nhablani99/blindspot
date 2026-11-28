@@ -75,6 +75,7 @@ class ChannelPostOut(BaseModel):
     acknowledged_by: Optional[str]
     acknowledged_by_name: Optional[str]  # the team member's name; None for the owner or unknown users
     acknowledged_at: Optional[datetime]
+    reminded_at: Optional[datetime]  # when the memory agent reminded the channel nobody had said "Got it"
     # Whether the viewer owns the shipment, and so can open its page and source email (members cannot).
     viewer_is_owner: bool
 
@@ -196,6 +197,7 @@ def _post_out(session: Session, post: ChannelPost, po: PurchaseOrder, viewer: st
         acknowledged_by=post.acknowledged_by,
         acknowledged_by_name=_member_name(session, po.user_id, post.acknowledged_by),
         acknowledged_at=post.acknowledged_at,
+        reminded_at=post.reminded_at,
         viewer_is_owner=po.user_id == viewer,
     )
 
@@ -216,6 +218,18 @@ def stream_posts(session: Session, user_id: str, *, after_id: int, since: dateti
         .join(Shipment, Shipment.id == ChannelPost.shipment_id)
         .join(PurchaseOrder, PurchaseOrder.id == Shipment.po_id)
         .where(_readable_posts_clause(session, user_id), or_(ChannelPost.id > after_id, ChannelPost.acknowledged_at >= since))
+        .order_by(ChannelPost.id)
+    ).all()
+    return [_post_out(session, post, po, user_id) for post, po in rows]
+
+
+# The user's readable posts the memory agent reminded at or after `since` and that are still unacknowledged.
+def stream_reminded_posts(session: Session, user_id: str, *, since: datetime) -> list[ChannelPostOut]:
+    rows = session.exec(
+        select(ChannelPost, PurchaseOrder)
+        .join(Shipment, Shipment.id == ChannelPost.shipment_id)
+        .join(PurchaseOrder, PurchaseOrder.id == Shipment.po_id)
+        .where(_readable_posts_clause(session, user_id), ChannelPost.reminded_at >= since, ChannelPost.acknowledged_at.is_(None))
         .order_by(ChannelPost.id)
     ).all()
     return [_post_out(session, post, po, user_id) for post, po in rows]
