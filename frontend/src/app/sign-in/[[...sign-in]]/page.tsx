@@ -4,6 +4,7 @@ import { SplitReveal } from "@/components/motion/SplitReveal";
 import { ShipmentPreview } from "@/components/login/ShipmentPreview";
 
 // Clerk form restyled to the BLINDSPOT tokens; our page supplies the heading.
+// Buttons shrink slightly on press so feedback starts on pointer-down, not release.
 const clerkAppearance = {
   variables: {
     colorPrimary: "#19171b",
@@ -28,9 +29,9 @@ const clerkAppearance = {
     header: "hidden!",
     footer: "bg-transparent! bg-none! [&>*:first-child]:hidden! mt-2!",
     formButtonPrimary:
-      "h-11! font-medium! shadow-none! bg-none! bg-ink-900! transition-colors duration-150 hover:bg-ink-700!",
+      "h-11! font-medium! shadow-none! bg-none! bg-ink-900! transition-[background-color,transform] duration-150 ease-out hover:bg-ink-700! active:scale-[0.97]! active:duration-100",
     formFieldInput: "h-11! shadow-none! border! border-ink-900/10!",
-    socialButtonsBlockButton: "h-11! shadow-none! border! border-ink-900/10! transition-colors duration-150 hover:bg-ink-50!",
+    socialButtonsBlockButton: "h-11! shadow-none! border! border-ink-900/10! transition-[background-color,transform] duration-150 ease-out hover:bg-ink-50! active:scale-[0.97]! active:duration-100",
   },
 };
 

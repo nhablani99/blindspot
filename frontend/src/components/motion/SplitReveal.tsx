@@ -24,7 +24,8 @@ export function SplitReveal({ as: Tag = "h1", className, delay = 0, children }: 
       const el = ref.current;
       if (!el) return;
       if (prefersReducedMotion()) {
-        gsap.set(el, { autoAlpha: 1 });
+        // No sliding letters, just a short fade so the heading still arrives.
+        gsap.fromTo(el, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.2, ease: "power1.out", delay });
         return;
       }
       const split = SplitText.create(el, { type: "lines,chars", mask: "lines" });

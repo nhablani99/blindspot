@@ -67,14 +67,6 @@ body {
   outline-offset: 2px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    transition-duration: 1ms !important;
-  }
-}
 
 /* Rolling button label, the hover from the reference site. */
 .roll-label__a,
@@ -133,5 +125,37 @@ body {
   .nav-material {
     background: var(--paper);
     border-color: var(--ink-500);
+  }
+}
+
+/*
+  Reduced motion keeps feedback but drops movement: things cross-fade in
+  place over 200ms instead of sliding or rolling. Kept last so it overrides
+  the motion rules above at equal specificity.
+*/
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fade-rise {
+    animation: fade-in 200ms ease both;
+  }
+  .sheet-in[open] {
+    animation: fade-in 200ms ease;
+  }
+  .roll-label__a,
+  .roll-label__b {
+    transition: opacity 200ms ease;
+  }
+  .roll-label__b,
+  :where(a, button):hover .roll-label__a {
+    transform: none;
+    opacity: 0;
+  }
+  :where(a, button):hover .roll-label__b {
+    transform: none;
+    opacity: 1;
   }
 }
