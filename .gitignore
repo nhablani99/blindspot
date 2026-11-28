@@ -23,3 +23,10 @@ build/
 # Locally installed agent skills
 .claude/skills/
 skills-lock.json
+
+# Frontend / test artifacts
+.next/
+.env.local
+!.env.example
+!.env.local.example
+.pytest_cache/
