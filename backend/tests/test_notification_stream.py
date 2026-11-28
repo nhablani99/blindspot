@@ -2,6 +2,8 @@
 
 import json
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from typing import Optional
 
 import anyio
 import pytest
@@ -9,12 +11,13 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from app.auth import require_user
+from app.comms.routes import latest_post_id, stream_posts
 from app.config import settings
 from app.main import app
 from app.notifications.decisions import accept_update
 from app.notifications.routes import StreamTiming, get_session_factory, get_stream_timing, shipment_versions
 from app.notifications.stream import notification_events
-from app.models import EventType
+from app.models import ChannelPost, Department, EventType, MessageSent, TeamMember
 from tests.test_notifications import seed_update
 
 
@@ -185,3 +188,103 @@ def test_stream_sends_only_the_users_pending_updates(streaming, db):
 def test_stream_without_token_returns_401(monkeypatch):
     monkeypatch.setattr(settings, "clerk_secret_key", "sk_test_placeholder")
     assert TestClient(app).get("/api/notifications/stream").status_code == 401
+
+
+# ---------- Team channel posts (pure) ----------
+
+
+class PostItem(BaseModel):
+    id: int
+    body: str
+    acknowledged_at: Optional[datetime] = None
+
+
+ACKED = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
+
+
+# Collect the channel events when each poll returns the next list of posts in `polls`.
+def collect_posts(polls: list[list[PostItem]]) -> list[tuple[str, int, Optional[str]]]:
+    answers = iter(polls)
+
+    # No pending updates in these tests; only the posts move.
+    async def fetch() -> list[Item]:
+        return []
+
+    # The next posts, as the database would return them.
+    async def fetch_posts() -> list[PostItem]:
+        return next(answers)
+
+    # No waiting between polls in tests.
+    async def no_wait(_: float) -> None:
+        return None
+
+    async def run() -> list[dict]:
+        events = notification_events(fetch, poll_seconds=3, polls=len(polls) - 1, sleep=no_wait, fetch_posts=fetch_posts)
+        return [e async for e in events if e["event"].startswith("channel_")]
+
+    return [(e["event"], int(e["id"]), json.loads(e["data"])["acknowledged_at"]) for e in anyio.run(run)]
+
+
+# A new post is pushed once; its "Got it" is pushed once more with the whole post.
+def test_new_post_then_its_acknowledgement():
+    new, acked = PostItem(id=5, body="b"), PostItem(id=5, body="b", acknowledged_at=ACKED)
+    assert collect_posts([[], [new], [new], [acked], [acked]]) == [
+        ("channel_post", 5, None),
+        ("channel_post_acked", 5, ACKED.isoformat().replace("+00:00", "Z")),
+    ]
+
+
+# Posts already seen at connect are not announced again.
+def test_posts_at_connect_are_not_announced():
+    assert collect_posts([[PostItem(id=1, body="a")], [PostItem(id=1, body="a")]]) == []
+
+
+# A post first seen already acknowledged (an older post acked mid-stream) arrives as an ack.
+def test_post_first_seen_acknowledged():
+    assert [e[:2] for e in collect_posts([[], [PostItem(id=2, body="a", acknowledged_at=ACKED)]])] == [("channel_post_acked", 2)]
+
+
+# Several new posts in one poll arrive in id order.
+def test_new_posts_arrive_in_id_order():
+    assert [e[1] for e in collect_posts([[], [PostItem(id=9, body="b"), PostItem(id=4, body="a")]])] == [4, 9]
+
+
+# ---------- Team channel posts (database) ----------
+
+
+# A channel post on the user's PO shipment, flushed.
+def seed_post(db, user_id="user_a", po_number="PO-1042", department=Department.store):
+    update, shipment = seed_update(db, user_id=user_id, po_number=po_number)
+    message = MessageSent(shipment_id=shipment.id, department=department, update_id=update.id, subject="s", body="b", auto_sent=False, status="sent")
+    db.add(message)
+    db.flush()
+    post = ChannelPost(department=department, shipment_id=shipment.id, message_id=message.id, body=f"post {po_number}")
+    db.add(post)
+    db.flush()
+    return post
+
+
+# Only posts after the stream's start, or acknowledged since it, are read; and only readable ones.
+def test_stream_posts_reads_only_new_readable_changes(db):
+    older = seed_post(db, po_number="PO-1")
+    after_id, since = latest_post_id(db), datetime.now(UTC)
+    newer = seed_post(db, po_number="PO-2")
+    seed_post(db, user_id="user_b", po_number="PO-9")  # another account's
+    assert [p.id for p in stream_posts(db, "user_a", after_id=after_id, since=since)] == [newer.id]
+
+    older.acknowledged_by, older.acknowledged_at = "user_a", datetime.now(UTC)
+    db.add(older)
+    db.flush()
+    assert [p.id for p in stream_posts(db, "user_a", after_id=after_id, since=since)] == [older.id, newer.id]
+
+
+# A team member streams their department's posts for their owner, and no other department's.
+def test_stream_posts_for_a_team_member(db):
+    after_id, since = latest_post_id(db), datetime.now(UTC)
+    store = seed_post(db, po_number="PO-1", department=Department.store)
+    seed_post(db, po_number="PO-2", department=Department.marketing)
+    db.add(TeamMember(owner_user_id="user_a", user_id="user_maya", name="Maya", department=Department.store))
+    db.flush()
+    [post] = stream_posts(db, "user_maya", after_id=after_id, since=since)
+    assert (post.id, post.po_number, post.department) == (store.id, "PO-1", Department.store)
+    assert stream_posts(db, "user_nobody", after_id=after_id, since=since) == []

@@ -1,5 +1,7 @@
 """Notifications: the signed-in user's pending updates, as a list and as a live stream.
 
+The stream also carries team channel posts (app/comms/routes.py), so a tab keeps one connection.
+
 Deciding an update and reading it aloud live in app/updates/routes.py.
 """
 
@@ -8,7 +10,7 @@ import math
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Optional
 
 import anyio
@@ -19,6 +21,7 @@ from sqlmodel import Session, select
 from sse_starlette import EventSourceResponse
 
 from app.auth import require_user
+from app.comms.routes import ChannelPostOut, latest_post_id, stream_posts
 from app.db import engine, get_session
 from app.models import Email, EventType, IntakeConversation, PurchaseOrder, ReviewStatus, Shipment, TimelineEvent, Update
 from app.notifications.stream import Versions, notification_events
@@ -168,9 +171,25 @@ async def stream(
     async def fetch_versions() -> Versions:
         return await anyio.to_thread.run_sync(read_versions)
 
+    # Where this stream's channel events start: posts after the newest one now, acks from now on.
+    with session_factory() as session:
+        after_id = latest_post_id(session)
+    opened_at = datetime.now(UTC)
+
+    # Team channel posts that are new or newly acknowledged during this stream, in a worker thread.
+    def read_posts() -> list[ChannelPostOut]:
+        with session_factory() as session:
+            return stream_posts(session, user_id, after_id=after_id, since=opened_at)
+
+    # The channel changes, without blocking the event loop.
+    async def fetch_posts() -> list[ChannelPostOut]:
+        return await anyio.to_thread.run_sync(read_posts)
+
     polls = math.ceil(timing.lifetime_seconds / timing.poll_seconds) if timing.poll_seconds else 0
     logger.info("notification_stream_open user_id=%s polls=%d", user_id, polls)
     return EventSourceResponse(
-        notification_events(fetch, poll_seconds=timing.poll_seconds, polls=polls, fetch_versions=fetch_versions),
+        notification_events(
+            fetch, poll_seconds=timing.poll_seconds, polls=polls, fetch_versions=fetch_versions, fetch_posts=fetch_posts
+        ),
         ping=15,  # keeps proxies from closing a quiet connection
     )

@@ -5,6 +5,9 @@
     removed       {"id": n} for an update that stopped being pending (reviewed here or in another tab)
     shipment_updated  {"shipment_id": n} for a shipment that changed since the last poll (an accepted
                   update adds a timeline event and may change its fields), or one that is new
+    channel_post  a team channel post the user can read, first seen unacknowledged; id is the post id
+    channel_post_acked  the same post once someone said "Got it" (or a post first seen already
+                  acknowledged). Both carry the whole post, so a page simply upserts it by id.
 
 New updates are found by polling rather than in-process pub/sub or LISTEN/NOTIFY: it works across
 several API workers and whichever process ran intake, at the cost of one indexed query per open
@@ -13,7 +16,8 @@ page per poll. LISTEN/NOTIFY can replace fetch() later without changing these ev
 
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Protocol
+from datetime import datetime
+from typing import Optional, Protocol
 
 import anyio
 
@@ -25,8 +29,30 @@ class Pending(Protocol):
     def model_dump(self, *, mode: str) -> dict: ...
 
 
+class Post(Pending, Protocol):
+    acknowledged_at: Optional[datetime]
+
+
 # Each shipment's version (anything that changes when an accepted update lands on it), by shipment id.
 Versions = dict[int, tuple]
+
+_UNSEEN = object()
+
+
+# The channel events for posts that are new or newly acknowledged since `known`, which is updated in place.
+def _post_events(posts: list[Post], known: dict[int, Optional[datetime]]) -> list[dict]:
+    events = []
+    for post in sorted(posts, key=lambda p: p.id):
+        before = known.get(post.id, _UNSEEN)
+        if before is _UNSEEN:
+            name = "channel_post" if post.acknowledged_at is None else "channel_post_acked"
+        elif before is None and post.acknowledged_at is not None:
+            name = "channel_post_acked"
+        else:
+            continue
+        known[post.id] = post.acknowledged_at
+        events.append({"event": name, "id": str(post.id), "data": json.dumps(post.model_dump(mode="json"))})
+    return events
 
 
 # Snapshot, then additions, removals and shipment changes over `polls` polls `poll_seconds` apart;
@@ -39,11 +65,14 @@ async def notification_events(
     polls: int,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
     fetch_versions: Callable[[], Awaitable[Versions]] | None = None,
+    fetch_posts: Callable[[], Awaitable[list[Post]]] | None = None,
 ) -> AsyncIterator[dict]:
     items = await fetch()
     yield {"event": "snapshot", "data": json.dumps([i.model_dump(mode="json") for i in items])}
     known = {i.id for i in items}
     versions = await fetch_versions() if fetch_versions else {}
+    # Posts already there at connect are not announced: a page loads its channel fresh anyway.
+    posts = {p.id: p.acknowledged_at for p in await fetch_posts()} if fetch_posts else {}
     for _ in range(polls):
         await sleep(poll_seconds)
         items = await fetch()
@@ -58,3 +87,6 @@ async def notification_events(
             for shipment_id in sorted(sid for sid, v in latest.items() if versions.get(sid) != v):
                 yield {"event": "shipment_updated", "data": json.dumps({"shipment_id": shipment_id})}
             versions = latest
+        if fetch_posts:
+            for event in _post_events(await fetch_posts(), posts):
+                yield event

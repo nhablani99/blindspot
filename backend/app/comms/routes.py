@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel, field_validator
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlmodel import Session, select
 
 from app.auth import require_user
@@ -96,6 +96,16 @@ def _readable_owners(session: Session, user_id: str, department: Department) -> 
         select(TeamMember.owner_user_id).where(TeamMember.user_id == user_id, TeamMember.department == department)
     ).all()
     return {user_id, *teams}
+
+
+# Every post the user may read, as a SQL condition on ChannelPost joined to its PurchaseOrder:
+# their own shipments' posts in any department, plus each team's posts in the member's department.
+def _readable_posts_clause(session: Session, user_id: str):
+    memberships = session.exec(select(TeamMember.owner_user_id, TeamMember.department).where(TeamMember.user_id == user_id)).all()
+    return or_(
+        PurchaseOrder.user_id == user_id,
+        *(and_(PurchaseOrder.user_id == owner, ChannelPost.department == department) for owner, department in memberships),
+    )
 
 
 # The departments whose channel the user can open: all of them for an owner, else their memberships.
@@ -185,6 +195,27 @@ def _post_out(session: Session, post: ChannelPost, po: PurchaseOrder) -> Channel
         acknowledged_by_name=_member_name(session, po.user_id, post.acknowledged_by),
         acknowledged_at=post.acknowledged_at,
     )
+
+
+# ---------- Live stream (app/notifications/routes.py) ----------
+
+
+# The newest post id overall; a stream announces only posts after it.
+def latest_post_id(session: Session) -> int:
+    return session.exec(select(func.max(ChannelPost.id))).one() or 0
+
+
+# The user's readable posts that are newer than `after_id` or were acknowledged since `since`.
+# Bounded by what happened during one stream, not by the size of the channels.
+def stream_posts(session: Session, user_id: str, *, after_id: int, since: datetime) -> list[ChannelPostOut]:
+    rows = session.exec(
+        select(ChannelPost, PurchaseOrder)
+        .join(Shipment, Shipment.id == ChannelPost.shipment_id)
+        .join(PurchaseOrder, PurchaseOrder.id == Shipment.po_id)
+        .where(_readable_posts_clause(session, user_id), or_(ChannelPost.id > after_id, ChannelPost.acknowledged_at >= since))
+        .order_by(ChannelPost.id)
+    ).all()
+    return [_post_out(session, post, po) for post, po in rows]
 
 
 # ---------- Settling a draft ----------
