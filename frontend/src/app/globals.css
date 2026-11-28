@@ -94,9 +94,44 @@ body {
   animation: fade-rise 800ms var(--ease-out) 120ms both;
 }
 
+/* The source-email sheet slides in from the right edge it is attached to. */
+@keyframes sheet-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.sheet-in[open] {
+  animation: sheet-in var(--dur-enter) var(--ease-out);
+}
+
+/*
+  Floating nav material: translucent paper the page scrolls under. Turns solid when the
+  viewer asks for less transparency, and gets a firmer edge when they ask for more contrast.
+*/
+.nav-material {
+  background: rgb(251 251 252 / 0.72);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .nav-material {
+    background: var(--paper);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .nav-material {
+    background: var(--paper);
+    border-color: var(--ink-500);
+  }
+}
+
 /*
   Reduced motion keeps feedback but drops movement: things cross-fade in
-  place over 200ms instead of sliding or rolling.
+  place over 200ms instead of sliding or rolling. Kept last so it overrides
+  the motion rules above at equal specificity.
 */
 @keyframes fade-in {
   from {
@@ -106,6 +141,9 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .fade-rise {
     animation: fade-in 200ms ease both;
+  }
+  .sheet-in[open] {
+    animation: fade-in 200ms ease;
   }
   .roll-label__a,
   .roll-label__b {

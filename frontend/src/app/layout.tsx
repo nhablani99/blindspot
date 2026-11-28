@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
+import { NotificationsProvider } from "@/components/notifications/NotificationsProvider";
 import "./globals.css";
 
 // Plex comes from industrial documentation, which fits a tool that reads
@@ -30,7 +31,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${plexSans.variable} ${plexMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <ClerkProvider>{children}</ClerkProvider>
+        <ClerkProvider>
+          <NotificationsProvider>{children}</NotificationsProvider>
+        </ClerkProvider>
       </body>
     </html>
   );

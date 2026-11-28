@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      db:
+        image: postgres:17 # same as docker-compose.yml
+        env:
+          POSTGRES_USER: inbound
+          POSTGRES_PASSWORD: inbound
+          POSTGRES_DB: inbound
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inbound"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # alembic check reads DATABASE_URL; the test suite creates and migrates inbound_test itself.
+      DATABASE_URL: postgresql+psycopg://inbound:inbound@localhost:5432/inbound
+      TEST_DATABASE_URL: postgresql+psycopg://inbound:inbound@localhost:5432/inbound_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # test_no_secrets.py scans the full history; a shallow clone would pass vacuously
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Migrations match models
+        run: alembic upgrade head && alembic check
+      # No Claude or Clerk secrets: Claude is stubbed, and the live Clerk tests skip themselves.
+      - run: pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # version comes from packageManager in package.json
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # .next/ is gitignored, so route types (PageProps) must be generated before tsc.
+      - run: pnpm exec next typegen
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm lint
