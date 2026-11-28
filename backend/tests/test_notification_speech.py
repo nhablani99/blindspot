@@ -10,7 +10,7 @@ from app.auth import require_user
 from app.config import settings
 from app.db import get_session
 from app.main import app
-from app.notifications.routes import SpeechCache, get_speaker, get_speech_cache
+from app.updates.routes import SpeechCache, get_speaker, get_speech_cache
 from app.notifications.speech import ElevenLabsSpeaker, SpeechError
 from tests.test_notifications import seed_update
 
@@ -83,7 +83,7 @@ def speak(db):
 def test_speech_reads_the_stored_summary(speak, db):
     client, speaker = speak
     update, _ = seed_update(db)
-    response = client.post(f"/api/notifications/{update.id}/speech")
+    response = client.post(f"/api/updates/{update.id}/speak")
     assert response.status_code == 200
     assert response.headers["content-type"] == "audio/mpeg"
     assert response.content == MP3
@@ -94,8 +94,8 @@ def test_speech_reads_the_stored_summary(speak, db):
 def test_speech_is_cached(speak, db):
     client, speaker = speak
     update, _ = seed_update(db)
-    client.post(f"/api/notifications/{update.id}/speech")
-    client.post(f"/api/notifications/{update.id}/speech")
+    client.post(f"/api/updates/{update.id}/speak")
+    client.post(f"/api/updates/{update.id}/speak")
     assert len(speaker.texts) == 1
 
 
@@ -104,14 +104,14 @@ def test_speech_upstream_failure_returns_502(speak, db):
     client, _ = speak
     update, _ = seed_update(db)
     app.dependency_overrides[get_speaker] = lambda: StubSpeaker(SpeechError("ElevenLabs returned 401"))
-    assert client.post(f"/api/notifications/{update.id}/speech").status_code == 502
+    assert client.post(f"/api/updates/{update.id}/speak").status_code == 502
 
 
 # Another user's notification cannot be read aloud.
 def test_speech_for_someone_elses_update_returns_404(speak, db):
     client, speaker = speak
     update, _ = seed_update(db, user_id="user_b")
-    assert client.post(f"/api/notifications/{update.id}/speech").status_code == 404
+    assert client.post(f"/api/updates/{update.id}/speak").status_code == 404
     assert speaker.texts == []
 
 
@@ -122,7 +122,7 @@ def test_speech_without_key_returns_503(db, monkeypatch):
     app.dependency_overrides[get_session] = lambda: db
     app.dependency_overrides[require_user] = lambda: "user_a"
     try:
-        response = TestClient(app).post(f"/api/notifications/{update.id}/speech")
+        response = TestClient(app).post(f"/api/updates/{update.id}/speak")
     finally:
         app.dependency_overrides.clear()
     assert response.status_code == 503

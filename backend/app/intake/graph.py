@@ -1,17 +1,23 @@
-"""The intake agent as the first nodes of a LangGraph graph: intake -> link_ids -> save_update.
+"""The intake agent as a LangGraph graph that pauses for the user's review.
 
-intake       reads the email and its PDFs, asks Claude for an ExtractedUpdate, drops invented IDs
-link_ids     matches the IDs to one of the inbox owner's shipments with plain code
-save_update  on a match, stores a pending update for review
+intake          reads the email and its PDFs, asks Claude for an ExtractedUpdate, drops invented IDs
+link_ids        matches the IDs to one of the inbox owner's shipments with plain code
+save_update     on a match, stores a pending update for review
+notify_user     pauses the thread with interrupt() until the user accepts or rejects
+apply_decision  on resume, applies the decision (app/notifications/decisions.py)
 
-Nodes stage changes on the session; the runner commits once per email, so a failure rolls back
-only that email and leaves it unprocessed for the next run.
+One thread per email (thread_config), which is one thread per update: an email yields at most one.
+Nodes stage changes on the session; the caller commits once per email on intake and once per
+decision on resume, so a failure rolls back only that email or that decision.
 """
 
 import logging
-from typing import Optional, TypedDict
+from dataclasses import asdict
+from typing import Any, Optional, TypedDict
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 from sqlmodel import Session, select
 
 from app.intake.extract import UpdateExtractor, drop_unsupported_ids
@@ -19,6 +25,7 @@ from app.intake.linking import Link, ShipmentRef, link_shipment
 from app.intake.pdf import IntakeError, PdfReader, extract_pdf_text
 from app.intake.schemas import ExtractedUpdate, IntakeRunResult
 from app.models import Attachment, Email, EventType, PurchaseOrder, Shipment, Update
+from app.notifications.decisions import Decision, decide
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +34,19 @@ class IntakeState(TypedDict, total=False):
     email_id: int
     update: ExtractedUpdate
     link: Optional[Link]
+    update_id: int
+    decision: Decision
+    review: dict[str, Any]  # what the decision did, as plain data: status, applied, conflicts
+
+
+# The checkpointer thread for an email's run, and so for the update it produced.
+def thread_config(email_id: int) -> dict[str, Any]:
+    return {"configurable": {"thread_id": f"email:{email_id}"}}
+
+
+# Stands in for Claude when the graph is only resumed: resuming must never re-read an email.
+def _not_reading(*_: Any) -> Any:
+    raise RuntimeError("the intake graph was resumed into a node that reads email")
 
 
 # The email's subject, body and every attachment's text, as one document for extraction.
@@ -50,8 +70,14 @@ def _owner_shipments(session: Session, user_id: Optional[str]) -> list[ShipmentR
     return [ShipmentRef(s.id, po_number, s.container_no, s.booking_no, s.bl_no) for s, po_number in rows]
 
 
-# Build the graph around one session and the injected Claude-backed readers.
-def build_intake_graph(session: Session, extractor: UpdateExtractor, pdf_reader: PdfReader):
+# Build the graph around one session, a checkpointer, and the injected Claude-backed readers
+# (omitted when the graph is only resumed).
+def build_intake_graph(
+    session: Session,
+    checkpointer: BaseCheckpointSaver,
+    extractor: UpdateExtractor = _not_reading,
+    pdf_reader: PdfReader = _not_reading,
+):
     # Read the email and its PDFs, extract an update, and drop IDs the text does not contain.
     def intake(state: IntakeState) -> IntakeState:
         email = session.get(Email, state["email_id"])
@@ -88,34 +114,69 @@ def build_intake_graph(session: Session, extractor: UpdateExtractor, pdf_reader:
     def save_update(state: IntakeState) -> IntakeState:
         email = session.get(Email, state["email_id"])
         update, link = state["update"], state["link"]
-        session.add(
-            Update(
-                email_id=email.id,
-                shipment_id=link.shipment_id,
-                event_type=update.event_type or EventType.other,
-                summary=(update.summary or email.subject)[:280],
-                extracted=update.model_dump(mode="json"),
-                confidence=min(max(update.confidence or 0.0, 0.0), 1.0),
-            )
+        row = Update(
+            email_id=email.id,
+            shipment_id=link.shipment_id,
+            event_type=update.event_type or EventType.other,
+            summary=(update.summary or email.subject)[:280],
+            extracted=update.model_dump(mode="json"),
+            confidence=min(max(update.confidence or 0.0, 0.0), 1.0),
         )
+        session.add(row)
         email.processed = True
         session.add(email)
-        return {}
+        session.flush()  # the id names the update in the pause
+        return {"update_id": row.id}
+
+    # Pause until the user decides. LangGraph re-runs this whole node on resume, so nothing before
+    # interrupt() may have side effects; the payload is built from state alone.
+    def notify_user(state: IntakeState) -> IntakeState:
+        update, link = state["update"], state["link"]
+        decision = interrupt(
+            {
+                "update_id": state["update_id"],
+                "shipment_id": link.shipment_id,
+                "summary": update.summary,
+                "confidence": update.confidence,
+            }
+        )
+        return {"decision": decision}
+
+    # Apply the user's decision to the update and its shipment.
+    def apply_decision(state: IntakeState) -> IntakeState:
+        update = session.get(Update, state["update_id"])
+        review = decide(session, update, state["decision"])
+        logger.info(
+            "update_decided update_id=%s decision=%s applied=%s conflicts=%d",
+            update.id, state["decision"], sorted(review.applied), len(review.conflicts),
+        )
+        return {"review": asdict(review)}
 
     graph = StateGraph(IntakeState)
     graph.add_node("intake", intake)
     graph.add_node("link_ids", link_ids)
     graph.add_node("save_update", save_update)
+    graph.add_node("notify_user", notify_user)
+    graph.add_node("apply_decision", apply_decision)
     graph.add_edge(START, "intake")
     graph.add_edge("intake", "link_ids")
     graph.add_conditional_edges("link_ids", lambda s: "save_update" if s.get("link") else END, ["save_update", END])
-    graph.add_edge("save_update", END)
-    return graph.compile()
+    graph.add_edge("save_update", "notify_user")
+    graph.add_edge("notify_user", "apply_decision")
+    graph.add_edge("apply_decision", END)
+    return graph.compile(checkpointer=checkpointer)
 
 
 # Process every unprocessed email in one user's inbox, one transaction per email.
-def run_intake(session: Session, user_id: str, *, extractor: UpdateExtractor, pdf_reader: PdfReader) -> IntakeRunResult:
-    graph = build_intake_graph(session, extractor, pdf_reader)
+def run_intake(
+    session: Session,
+    user_id: str,
+    *,
+    extractor: UpdateExtractor,
+    pdf_reader: PdfReader,
+    checkpointer: BaseCheckpointSaver,
+) -> IntakeRunResult:
+    graph = build_intake_graph(session, checkpointer, extractor, pdf_reader)
     attempted: list[int] = []
     linked = unlinked = failed = 0
     while True:
@@ -131,7 +192,8 @@ def run_intake(session: Session, user_id: str, *, extractor: UpdateExtractor, pd
             break
         attempted.append(email.id)
         try:
-            final = graph.invoke({"email_id": email.id})
+            # Fresh input restarts the thread, so a run that failed earlier leaves nothing behind.
+            final = graph.invoke({"email_id": email.id}, thread_config(email.id))
             session.commit()
         except IntakeError as e:
             session.rollback()

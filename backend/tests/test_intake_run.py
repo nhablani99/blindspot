@@ -2,8 +2,10 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
 
 from app.auth import require_user
+from app.checkpoint import checkpoint_serde, get_checkpointer
 from app.config import settings
 from app.db import get_session
 from app.intake.routes import get_pdf_reader, get_update_extractor
@@ -18,6 +20,8 @@ def client(db):
     app.dependency_overrides[require_user] = lambda: "user_a"
     app.dependency_overrides[get_update_extractor] = lambda: StubExtractor({"rolled": ROLLED_UPDATE})
     app.dependency_overrides[get_pdf_reader] = lambda: FakePdfReader()
+    saver = InMemorySaver(serde=checkpoint_serde())
+    app.dependency_overrides[get_checkpointer] = lambda: saver
     yield TestClient(app)
     app.dependency_overrides.clear()
 

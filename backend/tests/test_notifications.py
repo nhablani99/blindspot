@@ -93,7 +93,7 @@ def test_check_closely_flag(as_user, db):
     assert flags == {"PO-1": False, "PO-2": True, "PO-3": True}
 
 
-# Reviewed updates drop out of the list and the count.
+# Reviewed updates drop out of the list.
 def test_reviewed_updates_are_not_listed(as_user, db):
     update, _ = seed_update(db)
     update.status = ReviewStatus.accepted
@@ -101,15 +101,13 @@ def test_reviewed_updates_are_not_listed(as_user, db):
     db.flush()
     client = as_user("user_a")
     assert client.get("/api/notifications").json() == []
-    assert client.get("/api/notifications/count").json() == {"pending": 0}
 
 
-# The count matches the pending list, newest first.
-def test_count_matches_pending(as_user, db):
+# The pending list comes newest first.
+def test_pending_list_is_newest_first(as_user, db):
     seed_update(db, po_number="PO-1")
     seed_update(db, po_number="PO-2")
     client = as_user("user_a")
-    assert client.get("/api/notifications/count").json() == {"pending": 2}
     assert [i["po_number"] for i in client.get("/api/notifications").json()] == ["PO-2", "PO-1"]
 
 
@@ -118,7 +116,6 @@ def test_notifications_are_private(as_user, db):
     seed_update(db, user_id="user_b")
     client = as_user("user_a")
     assert client.get("/api/notifications").json() == []
-    assert client.get("/api/notifications/count").json() == {"pending": 0}
 
 
 # Without a session token nothing is listed.
@@ -133,7 +130,7 @@ def test_notifications_without_token_return_401(monkeypatch):
 # Accepting applies the new ETA, vessel and missing container, adds a timeline fact, and closes the update.
 def test_accept_applies_update_to_shipment(as_user, db):
     update, shipment = seed_update(db)
-    response = as_user("user_a").post(f"/api/notifications/{update.id}/accept")
+    response = as_user("user_a").post(f"/api/updates/{update.id}/decision", json={"decision": "accept"})
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "accepted"
@@ -152,7 +149,7 @@ def test_accept_applies_update_to_shipment(as_user, db):
 def test_accept_never_overwrites_a_different_existing_id(as_user, db):
     shipment = seed_shipment(db, container_no="TGHU0000001")
     update, _ = seed_update(db, shipment=shipment)
-    body = as_user("user_a").post(f"/api/notifications/{update.id}/accept").json()
+    body = as_user("user_a").post(f"/api/updates/{update.id}/decision", json={"decision": "accept"}).json()
     assert body["conflicts"] == [{"field": "container_no", "kept": "TGHU0000001", "ignored": "MSKU7731026"}]
     assert "container_no" not in body["applied"]
     db.refresh(shipment)
@@ -171,7 +168,7 @@ def test_accept_never_overwrites_a_different_existing_id(as_user, db):
 )
 def test_accept_moves_status_only_for_explicit_events(as_user, db, event, expected):
     update, shipment = seed_update(db, event_type=event, extracted={})
-    as_user("user_a").post(f"/api/notifications/{update.id}/accept")
+    as_user("user_a").post(f"/api/updates/{update.id}/decision", json={"decision": "accept"})
     db.refresh(shipment)
     assert shipment.status == expected
 
@@ -179,7 +176,7 @@ def test_accept_moves_status_only_for_explicit_events(as_user, db, event, expect
 # Rejecting closes the update and leaves the shipment and timeline alone.
 def test_reject_changes_nothing_on_the_shipment(as_user, db):
     update, shipment = seed_update(db)
-    response = as_user("user_a").post(f"/api/notifications/{update.id}/reject")
+    response = as_user("user_a").post(f"/api/updates/{update.id}/decision", json={"decision": "reject"})
     assert response.status_code == 200 and response.json()["status"] == "rejected"
     db.refresh(shipment)
     assert (shipment.current_eta, shipment.vessel, shipment.container_no) == (None, None, None)
@@ -193,8 +190,8 @@ def test_reject_changes_nothing_on_the_shipment(as_user, db):
 def test_second_review_returns_409(as_user, db, second):
     update, _ = seed_update(db)
     client = as_user("user_a")
-    assert client.post(f"/api/notifications/{update.id}/accept").status_code == 200
-    assert client.post(f"/api/notifications/{update.id}/{second}").status_code == 409
+    assert client.post(f"/api/updates/{update.id}/decision", json={"decision": "accept"}).status_code == 200
+    assert client.post(f"/api/updates/{update.id}/decision", json={"decision": second}).status_code == 409
 
 
 # Another user's update, or one that does not exist, is a 404.
@@ -202,8 +199,8 @@ def test_second_review_returns_409(as_user, db, second):
 def test_reviewing_someone_elses_update_returns_404(as_user, db, action):
     update, shipment = seed_update(db, user_id="user_b")
     client = as_user("user_a")
-    assert client.post(f"/api/notifications/{update.id}/{action}").status_code == 404
-    assert client.post(f"/api/notifications/999999/{action}").status_code == 404
+    assert client.post(f"/api/updates/{update.id}/decision", json={"decision": action}).status_code == 404
+    assert client.post("/api/updates/999999/decision", json={"decision": action}).status_code == 404
     db.refresh(update)
     assert update.status == ReviewStatus.pending
 
@@ -233,12 +230,12 @@ NOV_28 = datetime(2026, 11, 28, 1, 40, tzinfo=UTC)
 def test_document_mentioning_a_vessel_does_not_overwrite_it(as_user, db):
     client = as_user("user_a")
     rolled, shipment = seed_update_at(db, NOV_2, event_type=EventType.vessel_change, extracted={"vessel": "MSC Aurora", "new_eta": "2026-11-24"})
-    client.post(f"/api/notifications/{rolled.id}/accept")
+    client.post(f"/api/updates/{rolled.id}/decision", json={"decision": "accept"})
     invoice, _ = seed_update_at(
         db, datetime(2026, 10, 29, tzinfo=UTC), shipment=shipment, event_type=EventType.document_received,
         extracted={"vessel": "MSC Lena", "bl_no": "MAEU123456789"},
     )
-    body = client.post(f"/api/notifications/{invoice.id}/accept").json()
+    body = client.post(f"/api/updates/{invoice.id}/decision", json={"decision": "accept"}).json()
     db.refresh(shipment)
     assert shipment.vessel == "MSC Aurora"
     assert shipment.bl_no == "MAEU123456789"  # blanks are still filled
@@ -248,7 +245,7 @@ def test_document_mentioning_a_vessel_does_not_overwrite_it(as_user, db):
 # A document may still fill a vessel or ETA the shipment does not have yet.
 def test_document_fills_a_blank_vessel_and_eta(as_user, db):
     update, shipment = seed_update(db, event_type=EventType.document_received, extracted={"vessel": "MSC Lena", "new_eta": "2026-11-15"})
-    as_user("user_a").post(f"/api/notifications/{update.id}/accept")
+    as_user("user_a").post(f"/api/updates/{update.id}/decision", json={"decision": "accept"})
     db.refresh(shipment)
     assert (shipment.vessel, shipment.current_eta) == ("MSC Lena", date(2026, 11, 15))
 
@@ -258,8 +255,8 @@ def test_older_change_accepted_late_does_not_undo_a_newer_one(as_user, db):
     client = as_user("user_a")
     rolled, shipment = seed_update_at(db, NOV_2, event_type=EventType.vessel_change, extracted={"vessel": "MSC Aurora", "new_eta": "2026-11-24"})
     delay, _ = seed_update_at(db, NOV_27, shipment=shipment, event_type=EventType.eta_change, extracted={"new_eta": "2026-11-27"})
-    client.post(f"/api/notifications/{delay.id}/accept")
-    body = client.post(f"/api/notifications/{rolled.id}/accept").json()
+    client.post(f"/api/updates/{delay.id}/decision", json={"decision": "accept"})
+    body = client.post(f"/api/updates/{rolled.id}/decision", json={"decision": "accept"}).json()
     db.refresh(shipment)
     assert shipment.current_eta == date(2026, 11, 27)
     assert shipment.vessel == "MSC Aurora"  # the vessel was blank, so it is filled
@@ -270,9 +267,9 @@ def test_older_change_accepted_late_does_not_undo_a_newer_one(as_user, db):
 def test_newer_change_replaces_an_older_one(as_user, db):
     client = as_user("user_a")
     rolled, shipment = seed_update_at(db, NOV_2, event_type=EventType.vessel_change, extracted={"vessel": "MSC Aurora", "new_eta": "2026-11-24"})
-    client.post(f"/api/notifications/{rolled.id}/accept")
+    client.post(f"/api/updates/{rolled.id}/decision", json={"decision": "accept"})
     delay, _ = seed_update_at(db, NOV_27, shipment=shipment, event_type=EventType.eta_change, extracted={"new_eta": "2026-11-27"})
-    body = client.post(f"/api/notifications/{delay.id}/accept").json()
+    body = client.post(f"/api/updates/{delay.id}/decision", json={"decision": "accept"}).json()
     db.refresh(shipment)
     assert shipment.current_eta == date(2026, 11, 27)
     assert body["applied"] == {"current_eta": "2026-11-27"}
@@ -283,7 +280,7 @@ def test_older_customs_hold_does_not_undo_a_newer_clearance(as_user, db):
     client = as_user("user_a")
     hold, shipment = seed_update_at(db, NOV_27, event_type=EventType.customs_hold, extracted={})
     cleared, _ = seed_update_at(db, NOV_28, shipment=shipment, event_type=EventType.customs_cleared, extracted={})
-    client.post(f"/api/notifications/{cleared.id}/accept")
-    client.post(f"/api/notifications/{hold.id}/accept")
+    client.post(f"/api/updates/{cleared.id}/decision", json={"decision": "accept"})
+    client.post(f"/api/updates/{hold.id}/decision", json={"decision": "accept"})
     db.refresh(shipment)
     assert shipment.status == ShipmentStatus.cleared

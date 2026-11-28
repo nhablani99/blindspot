@@ -8,5 +8,8 @@ anthropic==2.14.0
 rapidfuzz==3.14.6
 clerk-backend-api==7.1.1
 langgraph==1.2.24
+langgraph-checkpoint-postgres==3.2.0
+psycopg-pool==3.3.3
 pdfplumber==0.11.11
 httpx==0.29.0
+sse-starlette==3.7.0

@@ -32,8 +32,8 @@ export function shortDay(iso: string): string {
 
 // How the email was tied to the shipment, in the user's words.
 function linkedBy(n: NotificationItem): string {
-  const pct = n.link_confidence != null ? ` · ${Math.round(n.link_confidence * 100)}%` : "";
-  return n.link_method === "exact" ? `Matched by shipment ID${pct}` : `Matched by PO reference${pct}`;
+  const pct = n.link_confidence != null ? ` (${Math.round(n.link_confidence * 100)}% match)` : "";
+  return n.link_method === "exact" ? `Linked by shipment ID${pct}` : `Linked by PO reference${pct}`;
 }
 
 // A dashed tag: the logo's blind-spot bar, used where something deserves a second look.
@@ -56,13 +56,14 @@ type Props = {
   onAccept: () => void;
   onReject: () => void;
   onSpeak: () => void;
+  onOpenEmail: () => void;
 };
 
 // One pending update: what changed, the facts behind it, where it came from, and the review actions.
-export function NotificationCard({ item, busy, speech, onAccept, onReject, onSpeak }: Props) {
+export function NotificationCard({ item, busy, speech, onAccept, onReject, onSpeak, onOpenEmail }: Props) {
   const facts = FACTS.filter(([key]) => typeof item.extracted[key] === "string" && item.extracted[key]);
   return (
-    <article className="rounded-[var(--radius-card)] border border-ink-900/[0.08] bg-white p-6">
+    <article className="fade-rise flex min-w-0 flex-col rounded-[var(--radius-card)] border border-ink-900/[0.08] bg-white p-6">
       <div className="flex items-baseline justify-between gap-4">
         <p className="text-[13px] text-ink-500">
           {EVENT_LABEL[item.event_type] ?? "Update"} ·{" "}
@@ -94,14 +95,27 @@ export function NotificationCard({ item, busy, speech, onAccept, onReject, onSpe
         </dl>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center gap-2 text-[12px] text-ink-500">
-        <span className="min-w-0 truncate">
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-ink-500">
+        <button
+          type="button"
+          onClick={onOpenEmail}
+          title="Open the source email"
+          className="max-w-full min-w-0 truncate rounded-[4px] text-left underline decoration-ink-900/20 underline-offset-4 transition-colors duration-100 hover:text-ink-900 hover:decoration-ink-900"
+        >
+          <span className="sr-only">Source email: </span>
           {item.email.from_address} · &ldquo;{item.email.subject}&rdquo;
-        </span>
-        <span className="font-mono text-ink-400">{linkedBy(item)}</span>
-        {item.email.folder === "spam" && <Flag tone="risk">From spam</Flag>}
-        {item.check_closely && <Flag tone="neutral">Check closely</Flag>}
+        </button>
+        <span className="font-mono text-ink-400 tabular-nums">{linkedBy(item)}</span>
       </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[12px] text-ink-700 tabular-nums">{Math.round(item.confidence * 100)}% confident</span>
+        {item.check_closely && <Flag tone="neutral">Check this</Flag>}
+        {item.email.folder === "spam" && <Flag tone="risk">From spam</Flag>}
+      </div>
+
+      {/* Pushes the actions to the bottom when cards share a grid row. */}
+      <div aria-hidden className="flex-1" />
 
       <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-ink-900/[0.06] pt-4">
         <button

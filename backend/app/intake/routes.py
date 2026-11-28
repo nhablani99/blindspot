@@ -5,9 +5,11 @@ from functools import lru_cache
 
 import anthropic
 from fastapi import APIRouter, Depends, HTTPException, status
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlmodel import Session
 
 from app.auth import require_user
+from app.checkpoint import get_checkpointer
 from app.config import settings
 from app.db import get_session
 from app.intake.extract import ClaudeUpdateExtractor, UpdateExtractor
@@ -51,7 +53,8 @@ def run(
     session: Session = Depends(get_session),
     extractor: UpdateExtractor = Depends(get_update_extractor),
     pdf_reader: PdfReader = Depends(get_pdf_reader),
+    checkpointer: BaseCheckpointSaver = Depends(get_checkpointer),
 ) -> IntakeRunResult:
-    result = run_intake(session, user_id, extractor=extractor, pdf_reader=pdf_reader)
+    result = run_intake(session, user_id, extractor=extractor, pdf_reader=pdf_reader, checkpointer=checkpointer)
     logger.info("intake_run user_id=%s %s", user_id, result.model_dump())
     return result
