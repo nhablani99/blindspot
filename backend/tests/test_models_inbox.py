@@ -95,3 +95,42 @@ def test_foreign_key_columns_are_indexed(db, table, column):
         {"t": table, "c": column},
     ).scalar()
     assert indexed == 1
+
+
+# ---------- Intake agent additions ----------
+
+
+# An attachment keeps the PDF itself, byte for byte, so the intake agent can read it.
+def test_attachment_stores_pdf_bytes(db):
+    email = make_email(db)
+    pdf = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\nbinary-safe\x00\xff"
+    attachment = Attachment(email_id=email.id, filename="invoice.pdf", content=pdf)
+    db.add(attachment)
+    db.flush()
+    db.expire_all()
+    assert db.get(Attachment, attachment.id).content == pdf
+
+
+# An email belongs to the inbox owner; older rows may have none.
+def test_email_has_optional_owner(db):
+    owned = make_email(db, message_id="<owned@forwarder.example>")
+    owned.user_id = "user_test"
+    db.add(owned)
+    unowned = make_email(db, message_id="<unowned@forwarder.example>")
+    db.flush()
+    db.expire_all()
+    assert (db.get(Email, owned.id).user_id, db.get(Email, unowned.id).user_id) == ("user_test", None)
+
+
+# Emails are looked up by owner, so that column is indexed.
+def test_email_user_id_is_indexed(db):
+    indexed = db.execute(
+        text(
+            """
+            SELECT 1 FROM pg_index i
+            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+            WHERE i.indrelid = CAST('emails' AS regclass) AND a.attname = 'user_id'
+            """
+        )
+    ).scalar()
+    assert indexed == 1

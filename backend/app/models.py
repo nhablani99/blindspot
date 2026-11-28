@@ -15,7 +15,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import Column, DateTime
+from sqlalchemy import Column, DateTime, LargeBinary
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -169,6 +169,8 @@ class Email(SQLModel, table=True):
     __tablename__ = "emails"
     id: Optional[int] = Field(default=None, primary_key=True)
     message_id: str = Field(unique=True)  # from the mail provider; stops duplicates
+    # The Clerk user whose inbox this is; links only ever go to that user's shipments.
+    user_id: Optional[str] = Field(default=None, index=True)
     from_address: str
     subject: str
     body: str
@@ -186,6 +188,8 @@ class Attachment(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     email_id: int = Field(foreign_key="emails.id", ondelete="CASCADE", index=True)
     filename: str
+    # The file itself (PDFs are small; writers cap it at 10 MB). Railway's disk is wiped on redeploy.
+    content: Optional[bytes] = Field(default=None, sa_type=LargeBinary)
     extracted_text: Optional[str] = None
     extraction_method: Optional[str] = None  # "pdfplumber" or "claude"
 

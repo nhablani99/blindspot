@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     # PEM public key from Clerk's dashboard; when set, tokens are verified without a network call.
     clerk_jwt_key: str | None = None
     anthropic_api_key: str | None = None
+    elevenlabs_api_key: str | None = None
+    # The example voice in ElevenLabs' text-to-speech docs; change it to any voice id on your account.
+    elevenlabs_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"
+    elevenlabs_model_id: str = "eleven_multilingual_v2"  # the documented default model
 
     # Origins split into a list; also the authorized parties for Clerk tokens.
     @property

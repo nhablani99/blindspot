@@ -3,20 +3,27 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { UserButton, useAuth } from "@clerk/nextjs";
-import { listConversations } from "@/lib/api";
-import { PlusIcon } from "@/components/po/icons";
+import { NOTIFICATIONS_CHANGED, countNotifications, listConversations } from "@/lib/api";
+import { BellIcon, PlusIcon } from "@/components/po/icons";
 
-type Tab = "home" | "dashboard" | "orders";
+type Tab = "home" | "dashboard" | "orders" | "notifications";
 
-type ItemProps = { href: string; number: string; current: boolean; children: ReactNode };
+type ItemProps = {
+  href: string;
+  number: string;
+  current: boolean;
+  children: ReactNode;
+  badge?: number; // a count that needs attention, shown beside the label
+  className?: string;
+};
 
 // One numbered destination; the raised mono number is decoration, hidden on phones and from screen readers.
-function NavItem({ href, number, current, children }: ItemProps) {
+function NavItem({ href, number, current, children, badge = 0, className = "inline-flex" }: ItemProps) {
   return (
     <Link
       href={href}
       aria-current={current ? "page" : undefined}
-      className={`inline-flex h-10 items-center rounded-full px-3 text-[14px] transition-colors duration-100 sm:px-4 sm:text-[15px] ${
+      className={`${className} h-10 items-center rounded-full px-2 text-[13px] whitespace-nowrap transition-colors duration-100 sm:px-4 sm:text-[15px] ${
         current
           ? "bg-ink-900/[0.06] text-ink-900"
           : "text-ink-500 hover:bg-ink-900/[0.03] hover:text-ink-900 active:bg-ink-900/[0.06]"
@@ -27,9 +34,37 @@ function NavItem({ href, number, current, children }: ItemProps) {
         <sup aria-hidden className="ml-1 hidden font-mono text-[11px] text-ink-400 tabular-nums sm:inline">
           {number}
         </sup>
+        {badge > 0 && (
+          <span className="ml-1.5 font-mono text-[12px] text-sodium-ink tabular-nums">
+            {badge}
+            <span className="sr-only"> pending</span>
+          </span>
+        )}
       </span>
     </Link>
   );
+}
+
+// Pending reviews for the badge; refreshed whenever a page says the count may have changed.
+function useNotificationCount(): number {
+  const { getToken, isLoaded } = useAuth();
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!isLoaded) return;
+    let cancelled = false;
+    const load = () =>
+      getToken()
+        .then(countNotifications)
+        .then((r) => !cancelled && setCount(r.pending))
+        .catch(() => {}); // a missing badge is better than a broken nav
+    void load();
+    window.addEventListener(NOTIFICATIONS_CHANGED, load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(NOTIFICATIONS_CHANGED, load);
+    };
+  }, [isLoaded, getToken]);
+  return count;
 }
 
 // The most recent order, so "Orders" reopens where the user left off; a new order when there are none.
@@ -59,6 +94,7 @@ type Props = {
 // Floating pill navigation on every signed-in page. Content scrolls under its translucent material.
 export function TopNav({ current, besideSidebar = false }: Props) {
   const ordersHref = useOrdersHref();
+  const pending = useNotificationCount();
   return (
     <header className="sticky top-0 z-30 px-4 pt-4 sm:px-6 sm:pt-6">
       <nav
@@ -89,7 +125,36 @@ export function TopNav({ current, besideSidebar = false }: Props) {
           <NavItem href={ordersHref} number="03" current={current === "orders"}>
             Orders
           </NavItem>
+          {/* A fourth text tab only fits from lg; below that the same link is a bell. */}
+          <NavItem
+            href="/notifications"
+            number="04"
+            current={current === "notifications"}
+            badge={pending}
+            className="hidden lg:inline-flex"
+          >
+            Notifications
+          </NavItem>
         </div>
+
+        <Link
+          href="/notifications"
+          aria-current={current === "notifications" ? "page" : undefined}
+          aria-label={pending > 0 ? `Notifications, ${pending} pending` : "Notifications"}
+          className={`relative grid size-10 shrink-0 place-items-center rounded-full transition-colors duration-100 lg:hidden ${
+            current === "notifications" ? "bg-ink-900/[0.06] text-ink-900" : "text-ink-500 hover:bg-ink-900/[0.03] hover:text-ink-900"
+          }`}
+        >
+          <BellIcon />
+          {pending > 0 && (
+            <span
+              aria-hidden
+              className="absolute top-1 right-1 grid h-4 min-w-4 place-items-center rounded-full bg-sodium-ink px-1 font-mono text-[10px] leading-none text-paper tabular-nums"
+            >
+              {pending}
+            </span>
+          )}
+        </Link>
 
         <Link
           href="/orders"

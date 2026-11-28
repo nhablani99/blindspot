@@ -41,6 +41,26 @@ export function SidebarIcon({ className }: IconProps) {
   );
 }
 
+// Bell, for notifications on small screens.
+export function BellIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M4 11.5h8l-1-1.5V7a3 3 0 0 0-6 0v3l-1 1.5Z" />
+      <path d="M6.75 13.25a1.4 1.4 0 0 0 2.5 0" />
+    </svg>
+  );
+}
+
+// Speaker, for reading a notification aloud.
+export function SpeakerIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M3 6.25h2l3-2.5v8.5l-3-2.5H3Z" />
+      <path d="M10.5 6a2.75 2.75 0 0 1 0 4M12.25 4.25a5.25 5.25 0 0 1 0 7.5" />
+    </svg>
+  );
+}
+
 // Upward arrow, for sending a chat message.
 export function SendIcon({ className }: IconProps) {
   return (
