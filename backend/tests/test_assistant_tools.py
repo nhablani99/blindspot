@@ -224,7 +224,7 @@ def test_search_emails_matches_subject_body_and_attachments(db):
 # Another user's mail is never searched.
 def test_search_emails_is_scoped(db):
     seed_email(db, "customs hold for you", user_id="user_b")
-    assert t.search_emails(db, "user_a", "customs hold") == {"emails": []}
+    assert t.search_emails(db, "user_a", "customs hold")["emails"] == []
 
 
 # "%" and "_" are literal text, not wildcards; queries that are too short or long are refused.

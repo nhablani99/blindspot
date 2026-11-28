@@ -53,6 +53,13 @@ class FakeEmbedder:
         return [x / norm for x in v]
 
 
+# The test suite never reaches Voyage: conftest blanks the key for the app, whatever backend/.env holds.
+def test_tests_never_reach_voyage():
+    from app.assistant.indexing import configured_embedder
+
+    assert configured_embedder() is None
+
+
 # ---------- embed_email ----------
 
 
