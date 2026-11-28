@@ -1,6 +1,7 @@
 """Notifications: the signed-in user's pending updates, as a list and as a live stream.
 
-The stream also carries team channel posts (app/comms/routes.py), so a tab keeps one connection.
+The stream also carries team channel posts (app/comms/routes.py) and the memory agent's alerts and
+channel reminders (app/agents/), so a tab keeps one connection.
 
 Deciding an update and reading it aloud live in app/updates/routes.py.
 """
@@ -21,7 +22,9 @@ from sqlmodel import Session, select
 from sse_starlette import EventSourceResponse
 
 from app.auth import require_user
-from app.comms.routes import ChannelPostOut, latest_post_id, stream_posts
+from app.agents.memory import alerts_after, latest_alert_id
+from app.agents.routes import AlertOut, alert_out
+from app.comms.routes import ChannelPostOut, latest_post_id, stream_posts, stream_reminded_posts
 from app.db import engine, get_session
 from app.models import Email, EventType, IntakeConversation, PurchaseOrder, ReviewStatus, Shipment, TimelineEvent, Update
 from app.notifications.stream import Versions, notification_events
@@ -174,6 +177,7 @@ async def stream(
     # Where this stream's channel events start: posts after the newest one now, acks from now on.
     with session_factory() as session:
         after_id = latest_post_id(session)
+        after_alert_id = latest_alert_id(session)
     opened_at = datetime.now(UTC)
 
     # Team channel posts that are new or newly acknowledged during this stream, in a worker thread.
@@ -185,11 +189,35 @@ async def stream(
     async def fetch_posts() -> list[ChannelPostOut]:
         return await anyio.to_thread.run_sync(read_posts)
 
+    # The memory agent's alerts for this user written during this stream, in a worker thread.
+    def read_alerts() -> list[AlertOut]:
+        with session_factory() as session:
+            return [alert_out(a) for a in alerts_after(session, user_id, after_id=after_alert_id)]
+
+    # The new alerts, without blocking the event loop.
+    async def fetch_alerts() -> list[AlertOut]:
+        return await anyio.to_thread.run_sync(read_alerts)
+
+    # Channel posts the memory agent reminded during this stream, in a worker thread.
+    def read_reminders() -> list[ChannelPostOut]:
+        with session_factory() as session:
+            return stream_reminded_posts(session, user_id, since=opened_at)
+
+    # The reminded posts, without blocking the event loop.
+    async def fetch_reminders() -> list[ChannelPostOut]:
+        return await anyio.to_thread.run_sync(read_reminders)
+
     polls = math.ceil(timing.lifetime_seconds / timing.poll_seconds) if timing.poll_seconds else 0
     logger.info("notification_stream_open user_id=%s polls=%d", user_id, polls)
     return EventSourceResponse(
         notification_events(
-            fetch, poll_seconds=timing.poll_seconds, polls=polls, fetch_versions=fetch_versions, fetch_posts=fetch_posts
+            fetch,
+            poll_seconds=timing.poll_seconds,
+            polls=polls,
+            fetch_versions=fetch_versions,
+            fetch_posts=fetch_posts,
+            fetch_alerts=fetch_alerts,
+            fetch_reminders=fetch_reminders,
         ),
         ping=15,  # keeps proxies from closing a quiet connection
     )

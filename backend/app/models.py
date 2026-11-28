@@ -105,7 +105,15 @@ class TaskStatus(str, Enum):
     waiting = "waiting"
     done = "done"
     overdue = "overdue"
-    escalated = "escalated"  # too many reminders -> user must act
+    escalated = "escalated"  # too many reminders, or a reminder rule failed -> user must act
+
+
+class AlertKind(str, Enum):
+    """Something the memory agent did or needs, told to the shipment's owner (app/agents/memory.py)."""
+
+    reminder_sent = "reminder_sent"  # an automatic reminder email went out
+    escalated = "escalated"  # a task needs the user: a rule failed, or 3 reminders went unanswered
+    task_ambiguous = "task_ambiguous"  # an accepted update could close more than one task, so it closed none
 
 
 # ---------- People & products ----------
@@ -296,6 +304,9 @@ class Task(SQLModel, table=True):
     auto_followup: bool = True  # False = always ask the user first
     reminder_count: int = 0
     last_contacted_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
+    # The accepted update that fulfils this task (e.g. pickup_confirmed). It also picks the reminder
+    # template (app/agents/templates.py); None means no automatic reminder and no automatic close.
+    completes_on: Optional[EventType] = Field(default=None, sa_column=text_enum(EventType, nullable=True))
 
 
 class MessageSent(SQLModel, table=True):
@@ -355,6 +366,27 @@ class ChannelPost(SQLModel, table=True):
     # One "Got it" per post: the first person to acknowledge it.
     acknowledged_by: Optional[str] = None  # Clerk user id
     acknowledged_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
+    # When the memory agent reminded the channel that nobody had said "Got it" (once per post, in-app only).
+    reminded_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+# ---------- Memory agent alerts ----------
+
+
+class Alert(SQLModel, table=True):
+    """What the memory agent tells a shipment's owner. The live stream polls this table, so an alert
+    written by the scheduler in one worker reaches a page connected to another."""
+
+    __tablename__ = "alerts"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True)  # the shipment owner's Clerk user
+    kind: AlertKind = Field(sa_column=text_enum(AlertKind))
+    shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE", index=True)
+    # The alert outlives the task or message it was about.
+    task_id: Optional[int] = Field(default=None, foreign_key="tasks.id", ondelete="SET NULL", index=True)
+    message_id: Optional[int] = Field(default=None, foreign_key="messages_sent.id", ondelete="SET NULL", index=True)
+    text: str
+    created_at: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
 
 
 # ---------- PO intake conversations (the history sidebar) ----------

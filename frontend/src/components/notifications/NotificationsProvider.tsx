@@ -2,7 +2,40 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { readNotificationStream, type ChannelPost, type NotificationItem } from "@/lib/api";
+import { readNotificationStream, type ChannelPost, type MemoryAlert, type NotificationItem } from "@/lib/api";
+
+// One line of agent activity: a reminder sent, a task that needs the user, or a quiet channel reminded.
+export type Activity = {
+  key: string; // unique across alerts and channel reminders
+  tone: "sent" | "needs_you" | "channel";
+  text: string;
+  link: string;
+  at: string;
+};
+
+const MAX_ACTIVITY = 20;
+
+// A memory agent alert as an activity line.
+function alertActivity(alert: MemoryAlert): Activity {
+  return {
+    key: `alert-${alert.id}`,
+    tone: alert.kind === "reminder_sent" ? "sent" : "needs_you",
+    text: alert.text,
+    link: alert.link,
+    at: alert.created_at,
+  };
+}
+
+// A channel reminder as an activity line.
+function reminderActivity(post: ChannelPost): Activity {
+  return {
+    key: `reminder-${post.id}`,
+    tone: "channel",
+    text: `Reminded ${post.department} about ${post.po_number}: nobody has said "Got it" in 4 hours.`,
+    link: "/channels",
+    at: post.reminded_at ?? post.posted_at,
+  };
+}
 
 type NotificationsState = {
   items: NotificationItem[] | null; // null until the first snapshot arrives
@@ -15,6 +48,8 @@ type NotificationsState = {
   // Be told about a new or just-acknowledged team channel post, or (null) that posts may have been
   // missed while the stream was down. Returns the unsubscribe function.
   onChannelPost: (listener: ChannelListener) => () => void;
+  // What the memory agent did while this tab was open, newest first (reminders, escalations, quiet channels).
+  activity: Activity[];
 };
 
 type ShipmentListener = (shipmentId: number | null) => void;
@@ -40,6 +75,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [connected, setConnected] = useState(false);
   const [generation, setGeneration] = useState(0);
+  const [activity, setActivity] = useState<Activity[]>([]);
   const shipmentListeners = useRef(new Set<ShipmentListener>());
   const channelListeners = useRef(new Set<ChannelListener>());
   const hadSnapshot = useRef(false);
@@ -53,6 +89,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     const notify = (shipmentId: number | null) => shipmentListeners.current.forEach((listener) => listener(shipmentId));
     // Tell every subscribed page about a channel post.
     const notifyChannel = (post: ChannelPost | null) => channelListeners.current.forEach((listener) => listener(post));
+    // Put an activity line on top, once.
+    const addActivity = (line: Activity) =>
+      setActivity((list) => (list.some((a) => a.key === line.key) ? list : [line, ...list].slice(0, MAX_ACTIVITY)));
 
     (async () => {
       while (!signal.aborted) {
@@ -76,6 +115,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
               onRemove: (id) => setItems((list) => list?.filter((n) => n.id !== id) ?? null),
               onShipmentUpdated: notify,
               onChannelPost: notifyChannel,
+              // A sent reminder or an escalation changes the shipment's tasks too.
+              onMemoryAlert: (alert) => {
+                addActivity(alertActivity(alert));
+                notify(alert.shipment_id);
+              },
+              onChannelReminder: (post) => addActivity(reminderActivity(post)),
             },
             signal,
           );
@@ -105,8 +150,16 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<NotificationsState>(
     // Signed out, nothing is shown even if a previous user's list is still in state.
-    () => ({ items: isSignedIn ? items : null, connected: Boolean(isSignedIn) && connected, drop, refresh, onShipmentChange, onChannelPost }),
-    [isSignedIn, items, connected, drop, refresh, onShipmentChange, onChannelPost],
+    () => ({
+      items: isSignedIn ? items : null,
+      connected: Boolean(isSignedIn) && connected,
+      drop,
+      refresh,
+      onShipmentChange,
+      onChannelPost,
+      activity: isSignedIn ? activity : [],
+    }),
+    [isSignedIn, items, connected, drop, refresh, onShipmentChange, onChannelPost, activity],
   );
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;
 }

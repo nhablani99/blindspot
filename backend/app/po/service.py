@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from app.models import Contact, ContactRole, IntakeConversation, POItem, Product, PurchaseOrder, Shipment, Task
+from app.models import Contact, ContactRole, EventType, IntakeConversation, POItem, Product, PurchaseOrder, Shipment, Task
 from app.po.matching import match_product, match_supplier, normalize_sku
 from app.po.schemas import (
     ConfirmRequest,
@@ -182,6 +182,7 @@ def _starting_tasks(shipment_id: int, supplier_id: int, ready: date | None, now:
             party_id=supplier_id,
             description="Commercial invoice",
             due_at=datetime.combine(invoice_day, DUE_TIME),
+            completes_on=EventType.document_received,
         ),
         # The forwarder is unknown at intake: wait on nobody and never auto-chase.
         Task(

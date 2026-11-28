@@ -8,6 +8,10 @@
     channel_post  a team channel post the user can read, first seen unacknowledged; id is the post id
     channel_post_acked  the same post once someone said "Got it" (or a post first seen already
                   acknowledged). Both carry the whole post, so a page simply upserts it by id.
+    memory_alert  something the memory agent did or needs (a reminder sent, a task escalated); id is
+                  the alert id. Each alert is sent once per stream.
+    channel_post_reminder  a post nobody acknowledged within 4 hours, reminded by the memory agent;
+                  carries the whole post. Sent once per post per stream.
 
 New updates are found by polling rather than in-process pub/sub or LISTEN/NOTIFY: it works across
 several API workers and whichever process ran intake, at the cost of one indexed query per open
@@ -55,6 +59,17 @@ def _post_events(posts: list[Post], known: dict[int, Optional[datetime]]) -> lis
     return events
 
 
+# An event per item not in `seen` (updated in place), in id order.
+def _once_events(name: str, items: list[Pending], seen: set[int]) -> list[dict]:
+    events = []
+    for item in sorted(items, key=lambda i: i.id):
+        if item.id in seen:
+            continue
+        seen.add(item.id)
+        events.append({"event": name, "id": str(item.id), "data": json.dumps(item.model_dump(mode="json"))})
+    return events
+
+
 # Snapshot, then additions, removals and shipment changes over `polls` polls `poll_seconds` apart;
 # then the stream ends and the client reconnects (with a fresh session token). Changes from before
 # the stream opened are not sent: a connecting page loads its shipments fresh anyway.
@@ -66,6 +81,8 @@ async def notification_events(
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
     fetch_versions: Callable[[], Awaitable[Versions]] | None = None,
     fetch_posts: Callable[[], Awaitable[list[Post]]] | None = None,
+    fetch_alerts: Callable[[], Awaitable[list[Pending]]] | None = None,
+    fetch_reminders: Callable[[], Awaitable[list[Pending]]] | None = None,
 ) -> AsyncIterator[dict]:
     items = await fetch()
     yield {"event": "snapshot", "data": json.dumps([i.model_dump(mode="json") for i in items])}
@@ -73,6 +90,9 @@ async def notification_events(
     versions = await fetch_versions() if fetch_versions else {}
     # Posts already there at connect are not announced: a page loads its channel fresh anyway.
     posts = {p.id: p.acknowledged_at for p in await fetch_posts()} if fetch_posts else {}
+    # The alert and reminder sources only return what happened after the stream opened.
+    seen_alerts: set[int] = set()
+    seen_reminders: set[int] = set()
     for _ in range(polls):
         await sleep(poll_seconds)
         items = await fetch()
@@ -89,4 +109,10 @@ async def notification_events(
             versions = latest
         if fetch_posts:
             for event in _post_events(await fetch_posts(), posts):
+                yield event
+        if fetch_alerts:
+            for event in _once_events("memory_alert", await fetch_alerts(), seen_alerts):
+                yield event
+        if fetch_reminders:
+            for event in _once_events("channel_post_reminder", await fetch_reminders(), seen_reminders):
                 yield event
