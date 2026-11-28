@@ -159,6 +159,15 @@ def test_member_reads_their_department(agent, db):
     assert [p["body"] for p in agent.sign_in("user_maya").get("/api/channels/store").json()] == ["drafted store"]
 
 
+# The page shows shipment and email links only to the owner, who is the one who can open them.
+def test_post_says_whether_the_viewer_owns_it(agent, db):
+    _, _, [draft] = drafted(agent, db)
+    approve(agent, draft.id)
+    add_member(db, "user_maya", Department.store)
+    assert agent.sign_in("user_a").get("/api/channels/store").json()[0]["viewer_is_owner"] is True
+    assert agent.sign_in("user_maya").get("/api/channels/store").json()[0]["viewer_is_owner"] is False
+
+
 # Nobody else sees the post: not another account, not the owner's team in another department.
 def test_channel_does_not_leak(agent, db):
     _, _, [draft] = drafted(agent, db)

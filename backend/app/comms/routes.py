@@ -75,6 +75,8 @@ class ChannelPostOut(BaseModel):
     acknowledged_by: Optional[str]
     acknowledged_by_name: Optional[str]  # the team member's name; None for the owner or unknown users
     acknowledged_at: Optional[datetime]
+    # Whether the viewer owns the shipment, and so can open its page and source email (members cannot).
+    viewer_is_owner: bool
 
 
 class ApproveOut(BaseModel):
@@ -179,8 +181,8 @@ def _member_name(session: Session, owner_user_id: str, user_id: Optional[str]) -
     ).first()
 
 
-# The post as a channel shows it.
-def _post_out(session: Session, post: ChannelPost, po: PurchaseOrder) -> ChannelPostOut:
+# The post as a channel shows it to `viewer`.
+def _post_out(session: Session, post: ChannelPost, po: PurchaseOrder, viewer: str) -> ChannelPostOut:
     message = session.get(MessageSent, post.message_id)
     update = session.get(Update, message.update_id) if message and message.update_id else None
     return ChannelPostOut(
@@ -194,6 +196,7 @@ def _post_out(session: Session, post: ChannelPost, po: PurchaseOrder) -> Channel
         acknowledged_by=post.acknowledged_by,
         acknowledged_by_name=_member_name(session, po.user_id, post.acknowledged_by),
         acknowledged_at=post.acknowledged_at,
+        viewer_is_owner=po.user_id == viewer,
     )
 
 
@@ -215,7 +218,7 @@ def stream_posts(session: Session, user_id: str, *, after_id: int, since: dateti
         .where(_readable_posts_clause(session, user_id), or_(ChannelPost.id > after_id, ChannelPost.acknowledged_at >= since))
         .order_by(ChannelPost.id)
     ).all()
-    return [_post_out(session, post, po) for post, po in rows]
+    return [_post_out(session, post, po, user_id) for post, po in rows]
 
 
 # ---------- Settling a draft ----------
@@ -261,7 +264,7 @@ def approve(
         user_id, message.id, post.id, message.department.value, edited,
     )
     po = session.exec(select(PurchaseOrder).join(Shipment, Shipment.po_id == PurchaseOrder.id).where(Shipment.id == post.shipment_id)).one()
-    return ApproveOut(draft=_draft_out(session, message), post=_post_out(session, post, po))
+    return ApproveOut(draft=_draft_out(session, message), post=_post_out(session, post, po, user_id))
 
 
 # Drop the draft without posting it.
@@ -334,7 +337,7 @@ def channel(
         .order_by(ChannelPost.posted_at.desc(), ChannelPost.id.desc())
         .limit(limit)
     ).all()
-    return [_post_out(session, post, po) for post, po in rows]
+    return [_post_out(session, post, po, user_id) for post, po in rows]
 
 
 # "Got it": the first person to acknowledge a post is recorded; later clicks get a 409.
@@ -348,4 +351,4 @@ def acknowledge(post_id: int, user_id: str = Depends(require_user), session: Ses
     session.add(post)
     session.commit()
     logger.info("channel_post_acknowledged user_id=%s post_id=%s department=%s", user_id, post.id, post.department.value)
-    return _post_out(session, post, po)
+    return _post_out(session, post, po, user_id)
