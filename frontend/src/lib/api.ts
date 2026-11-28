@@ -482,3 +482,115 @@ export async function speakUpdate(id: number, token: string | null): Promise<Blo
   if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
   return res.blob();
 }
+
+// ---------- Assistant (backend/app/assistant/routes.py) ----------
+
+export type AssistantMessage = { id: string; role: "user" | "assistant"; text: string };
+export type AssistantConversation = { id: number; title: string; messages: AssistantMessage[] };
+export const MAX_QUESTION_CHARS = 2000; // the server's limit on one question
+
+export type AssistantHandlers = {
+  onConversation: (conversation: { id: number; title: string }) => void;
+  onTool: (name: string) => void; // the agent is looking something up; text streamed so far was it thinking aloud
+  onToken: (text: string) => void;
+  onDone: (reply: { message_id: string; text: string }) => void;
+  onError: (message: string) => void;
+};
+
+// Ask the assistant a question and read the streamed reply. The request is a POST with a JSON body,
+// so this reads the SSE body with fetch rather than EventSource. Resolves when the stream ends.
+export async function askAssistant(
+  question: { conversation_id: number | null; message: string },
+  token: string | null,
+  handlers: AssistantHandlers,
+  signal: AbortSignal,
+) {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/assistant/chat`, {
+      method: "POST",
+      headers: {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(question),
+      signal,
+    });
+  } catch {
+    if (signal.aborted) return;
+    throw new ApiError("Could not reach the server", 0);
+  }
+  if (!res.ok || !res.body) throw toApiError(res.status, await res.json().catch(() => null));
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer = (buffer + value).replace(/\r\n|\r(?!$)/g, "\n");
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        dispatchAssistantEvent(buffer.slice(0, end), handlers);
+        buffer = buffer.slice(end + 2);
+      }
+    }
+  } catch (e) {
+    if (signal.aborted) return;
+    throw e;
+  }
+}
+
+// Hand one assistant SSE block to its handler; pings and unknown events are skipped.
+function dispatchAssistantEvent(block: string, handlers: AssistantHandlers) {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  }
+  if (!data.length) return;
+  const payload = JSON.parse(data.join("\n"));
+  if (event === "conversation") handlers.onConversation(payload);
+  else if (event === "tool") handlers.onTool(payload.name);
+  else if (event === "token") handlers.onToken(payload.text);
+  else if (event === "done") handlers.onDone(payload);
+  else if (event === "error") handlers.onError(payload.message);
+}
+
+// A conversation's questions and answers, to resume it.
+export function getAssistantConversation(id: number, token: string | null) {
+  return request<AssistantConversation>("GET", `/api/assistant/conversations/${id}`, token);
+}
+
+// The words in a recorded question, for the input box.
+export async function transcribeQuestion(audio: Blob, token: string | null): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/assistant/transcribe`, {
+      method: "POST",
+      headers: { "Content-Type": audio.type || "audio/webm", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: audio,
+    });
+  } catch {
+    throw new ApiError("Could not reach the server", 0);
+  }
+  if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
+  return ((await res.json()) as { text: string }).text;
+}
+
+// MP3 of a saved reply, read by ElevenLabs.
+export async function speakReply(conversationId: number, messageId: string, token: string | null): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/assistant/conversations/${conversationId}/messages/${encodeURIComponent(messageId)}/speak`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    throw new ApiError("Could not reach the server", 0);
+  }
+  if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
+  return res.blob();
+}

@@ -410,3 +410,22 @@ class IntakeConversation(SQLModel, table=True):
         sa_type=DateTime(timezone=True),
         sa_column_kwargs={"onupdate": now},
     )
+
+
+# ---------- Assistant chat ----------
+
+
+class AssistantConversation(SQLModel, table=True):
+    """One assistant chat. Its messages live in the LangGraph checkpointer under thread
+    "assistant:{id}"; this row says whose it is, so a guessed id cannot open someone else's thread."""
+
+    __tablename__ = "assistant_conversations"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True)  # Clerk user; conversations are private to them
+    title: str = "New chat"  # the first question, shortened
+    created_at: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
+    updated_at: datetime = Field(
+        default_factory=now,
+        sa_type=DateTime(timezone=True),
+        sa_column_kwargs={"onupdate": now},
+    )
