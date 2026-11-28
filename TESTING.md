@@ -49,7 +49,7 @@ cd frontend && pnpm test:e2e
 | 6 | Sign in after that redirect → `/dashboard` | `frontend/e2e/auth.spec.ts` |
 | 7 | Sign out → `/dashboard` → `/sign-in` | `frontend/e2e/auth.spec.ts` |
 | 8 | `/api/me` without token → 401 | `backend/tests/test_me.py` |
-| 9 | `/api/me` with valid token → user id | Dropped: tokens minted through Clerk's backend API carry no `azp`, so `require_user` rightly rejects them. Real browser tokens are exercised whenever the e2e flows call the API |
+| 9 | `/api/me` with valid token → user id | `backend/tests/test_me.py` (locally signed token; tokens minted through Clerk's backend API carry no `azp`, so `require_user` rightly rejects them) |
 | 10 | No `.env` files or Clerk secret keys in git (tracked files and full history) | `backend/tests/test_no_secrets.py` |
 
 ## Manual test 4: Google sign-in
