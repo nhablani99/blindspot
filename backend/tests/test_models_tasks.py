@@ -65,6 +65,22 @@ def test_new_task_waits_with_auto_followup_on_and_no_reminders(db):
     )
 
 
+# A task can wait on nobody yet (e.g. booking confirmation before the forwarder is known).
+def test_task_can_be_created_without_a_party(db):
+    shipment, _ = make_shipment_and_trucker(db)
+    task = Task(
+        shipment_id=shipment.id,
+        party_id=None,
+        description="Booking confirmation",
+        due_at=datetime(2026, 11, 1, 17, 0, tzinfo=UTC),
+        auto_followup=False,
+    )
+    db.add(task)
+    db.flush()
+    db.expire_all()
+    assert db.get(Task, task.id).party_id is None
+
+
 # Task due at keeps its timezone.
 def test_task_due_at_keeps_its_timezone(db):
     task = make_task(db, *make_shipment_and_trucker(db))
