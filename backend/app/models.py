@@ -82,6 +82,16 @@ class ReviewStatus(str, Enum):
     rejected = "rejected"
 
 
+class RiskLevel(str, Enum):
+    """Stockout risk for a product on an inbound shipment (see app/impact/engine.py)."""
+
+    high = "high"  # runs out before the stock is available, with a promotion during the gap
+    medium = "medium"  # runs out before the stock is available
+    unknown = "unknown"  # no ETA, so no available date to compare against
+    low = "low"  # lasts until the stock is available, with fewer than 3 days to spare
+    none = "none"
+
+
 class TaskStatus(str, Enum):
     waiting = "waiting"
     done = "done"
