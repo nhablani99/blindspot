@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.conversations.routes import router as conversations_router
+from app.intake.routes import router as intake_router
 from app.orders.routes import router as orders_router
 from app.po.routes import router as po_router
 
@@ -10,6 +11,7 @@ app = FastAPI(title="Inbound API")
 app.include_router(po_router)
 app.include_router(conversations_router)
 app.include_router(orders_router)
+app.include_router(intake_router)
 
 app.add_middleware(
     CORSMiddleware,
