@@ -23,8 +23,9 @@ from app.intake.routes import get_pdf_reader, get_update_extractor
 from app.intake.schemas import ExtractedUpdate
 from app.main import app
 from app.models import EventType, ReviewStatus, Shipment, ShipmentStatus, TimelineEvent, Update
-from app.updates.routes import get_impact_explainer, get_today
+from app.updates.routes import get_comms_drafter, get_impact_explainer, get_today
 from tests.conftest import TEST_DATABASE_URL
+from tests.test_comms_service import StubDrafter
 from tests.test_impact_service import StubExplainer
 from tests.test_intake_graph import ROLLED_BODY, ROLLED_UPDATE, FakePdfReader, StubExtractor, seed_email, seed_shipment
 from tests.test_notifications import seed_update
@@ -50,13 +51,15 @@ def agent(db):
     explainer = StubExplainer()
     app.dependency_overrides[get_impact_explainer] = lambda: explainer
     app.dependency_overrides[get_today] = lambda: date(2026, 11, 20)  # before the stubbed ETA of Nov 24
+    drafter = StubDrafter()  # never the real Claude, even when .env holds a key
+    app.dependency_overrides[get_comms_drafter] = lambda: drafter
 
     # Switch the signed-in user for subsequent requests.
     def sign_in(user_id: str = "user_a") -> TestClient:
         app.dependency_overrides[require_user] = lambda: user_id
         return TestClient(app)
 
-    yield SimpleNamespace(saver=saver, extractor=extractor, explainer=explainer, sign_in=sign_in)
+    yield SimpleNamespace(saver=saver, extractor=extractor, explainer=explainer, drafter=drafter, sign_in=sign_in)
     app.dependency_overrides.clear()
 
 

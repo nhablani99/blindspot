@@ -5,7 +5,13 @@ link_ids        matches the IDs to one of the inbox owner's shipments with plain
 save_update     on a match, stores a pending update for review
 notify_user     pauses the thread with interrupt() until the user accepts or rejects
 apply_decision  on resume, applies the decision (app/notifications/decisions.py)
-impact          after an accept, reforecasts the shipment's stockout risk (app/impact/)
+impact          after an accept, reforecasts the shipment's stockout risk (app/impact/) and discards
+                pending department drafts from earlier updates, which the new forecast makes stale
+comms_draft     at medium or high risk, drafts one message per department that must act (app/comms/)
+comms_review    pauses the thread with interrupt() until every draft is approved or discarded
+
+comms_draft and comms_review are separate nodes because LangGraph re-runs a whole node on resume:
+drafting before interrupt() in the same node would call Claude again and save duplicate drafts.
 
 One thread per email (thread_config), which is one thread per update: an email yields at most one.
 Nodes stage changes on the session; the caller commits once per email on intake and once per
@@ -20,9 +26,12 @@ from typing import Any, Optional, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import interrupt
+from langgraph.types import Command, interrupt
 from sqlmodel import Session, select
 
+from app.comms.draft import CommsDrafter, PlainCommsDrafter
+from app.comms.routing import should_notify
+from app.comms.service import discard_pending_drafts, draft_department_messages
 from app.impact.engine import worst_risk
 from app.impact.explain import ImpactExplainer, PlainImpactExplainer
 from app.impact.service import assess_shipment, utc_today
@@ -30,7 +39,7 @@ from app.intake.extract import UpdateExtractor, drop_unsupported_ids
 from app.intake.linking import Link, ShipmentRef, link_shipment
 from app.intake.pdf import IntakeError, PdfReader, extract_pdf_text
 from app.intake.schemas import ExtractedUpdate, IntakeRunResult
-from app.models import Attachment, Email, EventType, PurchaseOrder, Shipment, Update
+from app.models import Attachment, Email, EventType, PurchaseOrder, RiskLevel, Shipment, Update
 from app.notifications.decisions import Decision, decide
 
 logger = logging.getLogger(__name__)
@@ -44,11 +53,29 @@ class IntakeState(TypedDict, total=False):
     decision: Decision
     review: dict[str, Any]  # what the decision did, as plain data: status, applied, conflicts
     impact: dict[str, Any]  # the shipment's new forecast in brief: worst risk_level, products
+    superseded: list[int]  # updates whose pending drafts this accept discarded; their reviews get closed
+    message_ids: list[int]  # the department drafts waiting for review
+    comms: dict[str, Any]  # how the review ended, as given on resume
 
 
 # The checkpointer thread for an email's run, and so for the update it produced.
 def thread_config(email_id: int) -> dict[str, Any]:
     return {"configurable": {"thread_id": f"email:{email_id}"}}
+
+
+# Whether the email's thread is paused at comms_review.
+def awaiting_comms_review(graph, email_id: int) -> bool:
+    state = graph.get_state(thread_config(email_id))
+    return any(isinstance(i.value, dict) and "comms_review" in i.value for i in state.interrupts)
+
+
+# Resume each update's paused comms review with `value`, ending its thread; others are skipped.
+def close_comms_reviews(graph, session: Session, update_ids: list[int], value: dict[str, Any]) -> None:
+    for update_id in update_ids:
+        email_id = session.get(Update, update_id).email_id
+        if awaiting_comms_review(graph, email_id):
+            graph.invoke(Command(resume=value), thread_config(email_id))
+            logger.info("comms_review_closed update_id=%s value=%s", update_id, value)
 
 
 # Stands in for Claude when the graph is only resumed: resuming must never re-read an email.
@@ -78,7 +105,8 @@ def _owner_shipments(session: Session, user_id: Optional[str]) -> list[ShipmentR
 
 
 # Build the graph around one session, a checkpointer, and the injected Claude-backed readers
-# (omitted when the graph is only resumed) and impact explainer (plain-code text when omitted).
+# (omitted when the graph is only resumed), impact explainer and comms drafter (plain-code text
+# when omitted).
 def build_intake_graph(
     session: Session,
     checkpointer: BaseCheckpointSaver,
@@ -86,6 +114,7 @@ def build_intake_graph(
     pdf_reader: PdfReader = _not_reading,
     explainer: ImpactExplainer = PlainImpactExplainer(),
     today: Callable[[], date] = utc_today,
+    drafter: CommsDrafter = PlainCommsDrafter(),
 ):
     # Read the email and its PDFs, extract an update, and drop IDs the text does not contain.
     def intake(state: IntakeState) -> IntakeState:
@@ -161,11 +190,27 @@ def build_intake_graph(
         )
         return {"review": asdict(review)}
 
-    # Reforecast the shipment's stockout risk from the facts the accept just applied.
+    # Reforecast the shipment's stockout risk from the facts the accept just applied, and discard
+    # drafts written from the old forecast.
     def impact(state: IntakeState) -> IntakeState:
         update = session.get(Update, state["update_id"])
         rows = assess_shipment(session, update.shipment_id, explainer=explainer, today=today())
-        return {"impact": {"risk_level": worst_risk(r.risk_level for r in rows).value, "products": len(rows)}}
+        superseded = discard_pending_drafts(session, update.shipment_id, keep_update_id=update.id)
+        return {
+            "impact": {"risk_level": worst_risk(r.risk_level for r in rows).value, "products": len(rows)},
+            "superseded": superseded,
+        }
+
+    # Draft one message per department that must act on the new forecast.
+    def comms_draft(state: IntakeState) -> IntakeState:
+        rows = draft_department_messages(session, state["update_id"], drafter=drafter)
+        return {"message_ids": [r.id for r in rows]}
+
+    # Pause until the drafts are reviewed. No side effects: LangGraph re-runs this node on resume.
+    # The payload has no update_id, so it is never mistaken for notify_user's decision pause.
+    def comms_review(state: IntakeState) -> IntakeState:
+        outcome = interrupt({"comms_review": {"shipment_id": state["link"].shipment_id, "message_ids": state["message_ids"]}})
+        return {"comms": outcome}
 
     graph = StateGraph(IntakeState)
     graph.add_node("intake", intake)
@@ -174,6 +219,8 @@ def build_intake_graph(
     graph.add_node("notify_user", notify_user)
     graph.add_node("apply_decision", apply_decision)
     graph.add_node("impact", impact)
+    graph.add_node("comms_draft", comms_draft)
+    graph.add_node("comms_review", comms_review)
     graph.add_edge(START, "intake")
     graph.add_edge("intake", "link_ids")
     graph.add_conditional_edges("link_ids", lambda s: "save_update" if s.get("link") else END, ["save_update", END])
@@ -183,7 +230,13 @@ def build_intake_graph(
     graph.add_conditional_edges(
         "apply_decision", lambda s: "impact" if s["review"]["status"] == "accepted" else END, ["impact", END]
     )
-    graph.add_edge("impact", END)
+    # Only medium or high risk asks anyone to act.
+    graph.add_conditional_edges(
+        "impact", lambda s: "comms_draft" if should_notify(RiskLevel(s["impact"]["risk_level"])) else END, ["comms_draft", END]
+    )
+    # At-risk products with no suggested action leave nothing to review.
+    graph.add_conditional_edges("comms_draft", lambda s: "comms_review" if s["message_ids"] else END, ["comms_review", END])
+    graph.add_edge("comms_review", END)
     return graph.compile(checkpointer=checkpointer)
 
 
