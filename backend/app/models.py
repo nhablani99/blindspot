@@ -15,7 +15,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import Column, DateTime, LargeBinary
+from sqlalchemy import Column, DateTime, LargeBinary, UniqueConstraint
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -80,6 +80,16 @@ class ReviewStatus(str, Enum):
     pending = "pending"
     accepted = "accepted"
     rejected = "rejected"
+
+
+class RiskLevel(str, Enum):
+    """Stockout risk for a product on an inbound shipment (see app/impact/engine.py)."""
+
+    high = "high"  # runs out before the stock is available, with a promotion during the gap
+    medium = "medium"  # runs out before the stock is available
+    unknown = "unknown"  # no ETA, so no available date to compare against
+    low = "low"  # lasts until the stock is available, with fewer than 3 days to spare
+    none = "none"
 
 
 class TaskStatus(str, Enum):
@@ -231,6 +241,32 @@ class TimelineEvent(SQLModel, table=True):
     event_type: EventType = Field(sa_column=text_enum(EventType))
     description: str
     occurred_at: datetime = Field(sa_type=DateTime(timezone=True))
+
+
+# ---------- Impact (stockout risk) ----------
+
+
+class ImpactAssessment(SQLModel, table=True):
+    """The current stockout forecast for one product on one shipment (app/impact/).
+
+    Each run replaces the shipment's rows, so this is the latest view, not a history.
+    """
+
+    __tablename__ = "impact_assessments"
+    # One row per product per shipment. Its index also serves lookups by shipment_id alone.
+    __table_args__ = (UniqueConstraint("shipment_id", "product_id", name="uq_impact_assessments_shipment_product"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE")
+    product_id: int = Field(foreign_key="products.id", ondelete="RESTRICT", index=True)
+    stockout_date: Optional[date] = None  # None when the product is not selling
+    available_date: Optional[date] = None  # None without an ETA
+    gap_days: Optional[int] = None  # None when the available date is unknown
+    units_short: Optional[int] = None  # None when the available date is unknown
+    risk_level: RiskLevel = Field(sa_column=text_enum(RiskLevel))
+    explanation: str
+    # Action names from app/impact/explain.py. Replace the whole list to change it.
+    suggested_actions: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
+    created_at: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
 
 
 # ---------- Task memory & outgoing messages ----------

@@ -9,12 +9,15 @@ from sqlmodel import Session, select
 
 from app.auth import require_user
 from app.db import get_session
+from app.impact.engine import SEVERITY, worst_risk
 from app.models import (
     Contact,
     EventType,
+    ImpactAssessment,
     POItem,
     Product,
     PurchaseOrder,
+    RiskLevel,
     Shipment,
     ShipmentStatus,
     Task,
@@ -35,6 +38,7 @@ class ShipmentCard(BaseModel):
     more_products: int  # how many other lines the PO has
     status: ShipmentStatus
     current_eta: Optional[date]
+    risk_level: Optional[RiskLevel]  # worst across the shipment's products; None until first assessed
 
 
 class ShipmentItem(BaseModel):
@@ -58,6 +62,18 @@ class OpenTask(BaseModel):
     status: TaskStatus
 
 
+class ProductImpact(BaseModel):
+    product_id: int
+    name: str
+    risk_level: RiskLevel
+    stockout_date: Optional[date]  # None when the product is not selling
+    available_date: Optional[date]  # None without an ETA
+    gap_days: Optional[int]  # None when the available date is unknown
+    units_short: Optional[int]  # None when the available date is unknown
+    explanation: str
+    suggested_actions: list[str]
+
+
 class ShipmentDetail(BaseModel):
     id: int
     po_number: str
@@ -73,6 +89,9 @@ class ShipmentDetail(BaseModel):
     items: list[ShipmentItem]
     timeline_events: list[TimelineEntry]  # newest first
     tasks: list[OpenTask]  # open only, soonest due first
+    risk_level: Optional[RiskLevel]  # worst across impact; None until first assessed
+    impact_assessed_at: Optional[datetime]  # when the forecast was made; None until first assessed
+    impact: list[ProductImpact]  # worst risk first, then by name
 
 
 # Every PO's lines as (name, quantity), largest first, for the given POs.
@@ -91,13 +110,27 @@ def _lines_by_po(session: Session, po_ids: list[int]) -> dict[int, list[Shipment
     return lines
 
 
-# The user's shipments as cards: soonest ETA first, undated last, ties by PO number. Two queries.
+# The worst stored risk for each of the given shipments; shipments never assessed are absent.
+def _risk_by_shipment(session: Session, shipment_ids: list[int]) -> dict[int, RiskLevel]:
+    if not shipment_ids:
+        return {}
+    rows = session.exec(
+        select(ImpactAssessment.shipment_id, ImpactAssessment.risk_level).where(ImpactAssessment.shipment_id.in_(shipment_ids))
+    ).all()
+    levels: dict[int, list[RiskLevel]] = {}
+    for shipment_id, risk in rows:
+        levels.setdefault(shipment_id, []).append(risk)
+    return {shipment_id: worst_risk(risks) for shipment_id, risks in levels.items()}
+
+
+# The user's shipments as cards: soonest ETA first, undated last, ties by PO number. Three queries.
 @router.get("", response_model=list[ShipmentCard])
 def list_shipments(user_id: str = Depends(require_user), session: Session = Depends(get_session)) -> list[ShipmentCard]:
     rows = session.exec(
         select(Shipment, PurchaseOrder).join(PurchaseOrder, PurchaseOrder.id == Shipment.po_id).where(PurchaseOrder.user_id == user_id)
     ).all()
     lines = _lines_by_po(session, [po.id for _, po in rows])
+    risks = _risk_by_shipment(session, [shipment.id for shipment, _ in rows])
     rows = sorted(rows, key=lambda r: (r[0].current_eta is None, r[0].current_eta or date.max, r[1].po_number))
     cards = []
     for shipment, po in rows:
@@ -110,6 +143,7 @@ def list_shipments(user_id: str = Depends(require_user), session: Session = Depe
                 more_products=max(0, len(po_lines) - 1),
                 status=shipment.status,
                 current_eta=shipment.current_eta,
+                risk_level=risks.get(shipment.id),
             )
         )
     return cards
@@ -141,6 +175,12 @@ def get_shipment(shipment_id: int, user_id: str = Depends(require_user), session
         .where(Task.shipment_id == shipment.id, Task.status.in_(OPEN_TASKS))
         .order_by(Task.due_at, Task.id)
     ).all()
+    assessed = session.exec(
+        select(ImpactAssessment, Product.name)
+        .join(Product, Product.id == ImpactAssessment.product_id)
+        .where(ImpactAssessment.shipment_id == shipment.id)
+    ).all()
+    assessed = sorted(assessed, key=lambda r: (SEVERITY.index(r[0].risk_level), r[1], r[0].product_id))
 
     return ShipmentDetail(
         id=shipment.id,
@@ -168,5 +208,21 @@ def get_shipment(shipment_id: int, user_id: str = Depends(require_user), session
                 status=t.status,
             )
             for t, party in tasks
+        ],
+        risk_level=worst_risk(a.risk_level for a, _ in assessed) if assessed else None,
+        impact_assessed_at=max((a.created_at for a, _ in assessed), default=None),
+        impact=[
+            ProductImpact(
+                product_id=a.product_id,
+                name=name,
+                risk_level=a.risk_level,
+                stockout_date=a.stockout_date,
+                available_date=a.available_date,
+                gap_days=a.gap_days,
+                units_short=a.units_short,
+                explanation=a.explanation,
+                suggested_actions=a.suggested_actions,
+            )
+            for a, name in assessed
         ],
     )

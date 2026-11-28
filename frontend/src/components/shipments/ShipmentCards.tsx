@@ -3,11 +3,13 @@
 import Link from "next/link";
 import type { ShipmentCard } from "@/lib/api";
 import { parseDay, shortDate } from "@/components/dashboard/deadlines";
+import { RiskBadge } from "./RiskBadge";
 import { RouteBar } from "./RouteBar";
 import { STATUS_LABEL } from "./tracking";
 
-// One shipment as a card: PO, main product, where it is on the route and when it arrives. The
-// risk slot is reserved (fixed height) so a badge can land there later without moving the card.
+// One shipment as a card: PO, stockout risk, main product, where it is on the route and when it
+// arrives. The risk slot has a fixed height so a badge appearing never moves the card; a shipment
+// that is covered, or not forecast yet, leaves it empty so only real risk draws the eye.
 function Card({ shipment }: { shipment: ShipmentCard }) {
   return (
     <Link
@@ -17,7 +19,9 @@ function Card({ shipment }: { shipment: ShipmentCard }) {
     >
       <div className="flex h-6 items-center justify-between gap-3">
         <span className="font-mono text-[13px] text-ink-500 tabular-nums">{shipment.po_number}</span>
-        <span data-slot="risk" className="flex h-6 items-center" />
+        <span data-slot="risk" className="flex h-6 items-center">
+          {shipment.risk_level && shipment.risk_level !== "none" && <RiskBadge level={shipment.risk_level} />}
+        </span>
       </div>
       <p className="mt-2 truncate text-[15px] text-ink-900">
         {shipment.product ?? <span className="text-ink-400">No items yet</span>}

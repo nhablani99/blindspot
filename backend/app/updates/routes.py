@@ -2,9 +2,11 @@
 
 import logging
 from collections import OrderedDict
+from datetime import date
 from functools import lru_cache
 from typing import Literal
 
+import anthropic
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
@@ -15,6 +17,8 @@ from app.auth import require_user
 from app.checkpoint import get_checkpointer
 from app.config import settings
 from app.db import get_session
+from app.impact.explain import ClaudeImpactExplainer, ImpactExplainer, PlainImpactExplainer
+from app.impact.service import assess_shipment, utc_today
 from app.intake.graph import build_intake_graph, thread_config
 from app.models import PurchaseOrder, ReviewStatus, Shipment, Update
 from app.notifications.decisions import Decision, Review, decide
@@ -55,6 +59,26 @@ class ReviewResult(BaseModel):
     conflicts: list[dict[str, str]]  # values that were kept: {field, kept, ignored}
 
 
+# One Anthropic client per key, reused across requests.
+@lru_cache
+def _anthropic_client(api_key: str) -> anthropic.Anthropic:
+    return anthropic.Anthropic(api_key=api_key)
+
+
+# Claude-backed impact explanations, or plain-code ones without an API key: accepting must never
+# fail over a missing key, since the forecast itself needs no AI. Overridden in tests.
+def get_impact_explainer() -> ImpactExplainer:
+    if not settings.anthropic_api_key:
+        logger.warning("impact_explainer_without_api_key using=plain")
+        return PlainImpactExplainer()
+    return ClaudeImpactExplainer(_anthropic_client(settings.anthropic_api_key))
+
+
+# The date forecasts are measured from; overridden in tests.
+def get_today() -> date:
+    return utc_today()
+
+
 # Whether the update's thread is paused at notify_user waiting for exactly this update.
 def _paused_for(graph, update: Update) -> bool:
     state = graph.get_state(thread_config(update.email_id))
@@ -75,12 +99,14 @@ def decision(
     user_id: str = Depends(require_user),
     session: Session = Depends(get_session),
     checkpointer: BaseCheckpointSaver = Depends(get_checkpointer),
+    explainer: ImpactExplainer = Depends(get_impact_explainer),
+    today: date = Depends(get_today),
 ) -> ReviewResult:
     update = _owned_update(session, user_id, update_id, lock=True)
     if update.status != ReviewStatus.pending:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This update was already {update.status.value}")
 
-    graph = build_intake_graph(session, checkpointer)
+    graph = build_intake_graph(session, checkpointer, explainer=explainer, today=lambda: today)
     if _paused_for(graph, update):
         final = graph.invoke(Command(resume=body.decision), thread_config(update.email_id))
         review = Review(**final["review"])
@@ -91,6 +117,8 @@ def decision(
             user_id, update.id, thread_config(update.email_id)["configurable"]["thread_id"],
         )
         review = decide(session, update, body.decision)
+        if review.status == "accepted":  # the graph's impact node, done by hand
+            assess_shipment(session, update.shipment_id, explainer=explainer, today=today)
         via = "direct"
     session.commit()
     logger.info("update_reviewed user_id=%s update_id=%s status=%s via=%s", user_id, update.id, review.status, via)

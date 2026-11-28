@@ -5,6 +5,7 @@ link_ids        matches the IDs to one of the inbox owner's shipments with plain
 save_update     on a match, stores a pending update for review
 notify_user     pauses the thread with interrupt() until the user accepts or rejects
 apply_decision  on resume, applies the decision (app/notifications/decisions.py)
+impact          after an accept, reforecasts the shipment's stockout risk (app/impact/)
 
 One thread per email (thread_config), which is one thread per update: an email yields at most one.
 Nodes stage changes on the session; the caller commits once per email on intake and once per
@@ -12,7 +13,9 @@ decision on resume, so a failure rolls back only that email or that decision.
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import asdict
+from datetime import date
 from typing import Any, Optional, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -20,6 +23,9 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from sqlmodel import Session, select
 
+from app.impact.engine import worst_risk
+from app.impact.explain import ImpactExplainer, PlainImpactExplainer
+from app.impact.service import assess_shipment, utc_today
 from app.intake.extract import UpdateExtractor, drop_unsupported_ids
 from app.intake.linking import Link, ShipmentRef, link_shipment
 from app.intake.pdf import IntakeError, PdfReader, extract_pdf_text
@@ -37,6 +43,7 @@ class IntakeState(TypedDict, total=False):
     update_id: int
     decision: Decision
     review: dict[str, Any]  # what the decision did, as plain data: status, applied, conflicts
+    impact: dict[str, Any]  # the shipment's new forecast in brief: worst risk_level, products
 
 
 # The checkpointer thread for an email's run, and so for the update it produced.
@@ -71,12 +78,14 @@ def _owner_shipments(session: Session, user_id: Optional[str]) -> list[ShipmentR
 
 
 # Build the graph around one session, a checkpointer, and the injected Claude-backed readers
-# (omitted when the graph is only resumed).
+# (omitted when the graph is only resumed) and impact explainer (plain-code text when omitted).
 def build_intake_graph(
     session: Session,
     checkpointer: BaseCheckpointSaver,
     extractor: UpdateExtractor = _not_reading,
     pdf_reader: PdfReader = _not_reading,
+    explainer: ImpactExplainer = PlainImpactExplainer(),
+    today: Callable[[], date] = utc_today,
 ):
     # Read the email and its PDFs, extract an update, and drop IDs the text does not contain.
     def intake(state: IntakeState) -> IntakeState:
@@ -152,18 +161,29 @@ def build_intake_graph(
         )
         return {"review": asdict(review)}
 
+    # Reforecast the shipment's stockout risk from the facts the accept just applied.
+    def impact(state: IntakeState) -> IntakeState:
+        update = session.get(Update, state["update_id"])
+        rows = assess_shipment(session, update.shipment_id, explainer=explainer, today=today())
+        return {"impact": {"risk_level": worst_risk(r.risk_level for r in rows).value, "products": len(rows)}}
+
     graph = StateGraph(IntakeState)
     graph.add_node("intake", intake)
     graph.add_node("link_ids", link_ids)
     graph.add_node("save_update", save_update)
     graph.add_node("notify_user", notify_user)
     graph.add_node("apply_decision", apply_decision)
+    graph.add_node("impact", impact)
     graph.add_edge(START, "intake")
     graph.add_edge("intake", "link_ids")
     graph.add_conditional_edges("link_ids", lambda s: "save_update" if s.get("link") else END, ["save_update", END])
     graph.add_edge("save_update", "notify_user")
     graph.add_edge("notify_user", "apply_decision")
-    graph.add_edge("apply_decision", END)
+    # A rejected update changed nothing on the shipment, so there is nothing to reforecast.
+    graph.add_conditional_edges(
+        "apply_decision", lambda s: "impact" if s["review"]["status"] == "accepted" else END, ["impact", END]
+    )
+    graph.add_edge("impact", END)
     return graph.compile(checkpointer=checkpointer)
 
 

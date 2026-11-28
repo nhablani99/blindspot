@@ -187,6 +187,21 @@ export function listOrders(token: string | null) {
 
 export type ShipmentStatus = Exclude<OrderStage, "draft">;
 
+// Stockout risk from the impact engine, worst first.
+export type RiskLevel = "high" | "medium" | "unknown" | "low" | "none";
+
+export type ProductImpact = {
+  product_id: number;
+  name: string;
+  risk_level: RiskLevel;
+  stockout_date: string | null; // YYYY-MM-DD; null when the product is not selling
+  available_date: string | null; // YYYY-MM-DD; null without an ETA
+  gap_days: number | null; // null when the available date is unknown
+  units_short: number | null; // null when the available date is unknown
+  explanation: string;
+  suggested_actions: string[];
+};
+
 export type ShipmentCard = {
   id: number;
   po_number: string;
@@ -194,6 +209,7 @@ export type ShipmentCard = {
   more_products: number;
   status: ShipmentStatus;
   current_eta: string | null; // YYYY-MM-DD
+  risk_level: RiskLevel | null; // worst across its products; null until first assessed
 };
 
 export type TimelineEntry = {
@@ -227,6 +243,9 @@ export type ShipmentDetail = {
   items: { name: string; quantity: number }[];
   timeline_events: TimelineEntry[]; // newest first
   tasks: OpenTask[]; // open only, soonest due first
+  risk_level: RiskLevel | null; // worst across impact; null until first assessed
+  impact_assessed_at: string | null; // when the forecast was made
+  impact: ProductImpact[]; // worst risk first
 };
 
 // The signed-in user's shipments: soonest ETA first, undated last.

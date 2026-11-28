@@ -12,7 +12,9 @@ from app.models import (
     EventType,
     POItem,
     Product,
+    ImpactAssessment,
     ReviewStatus,
+    RiskLevel,
     ShipmentStatus,
     Task,
     TaskStatus,
@@ -63,6 +65,7 @@ def test_list_shows_card_fields(as_user, db):  # noqa: F811
         "more_products": 0,
         "status": "in_transit",
         "current_eta": "2026-12-04",
+        "risk_level": None,
     }
 
 
@@ -183,3 +186,86 @@ def test_detail_of_someone_elses_shipment_returns_404(as_user, db):  # noqa: F81
 def test_detail_without_token_returns_401(monkeypatch):
     monkeypatch.setattr(settings, "clerk_secret_key", "sk_test_placeholder")
     assert TestClient(app).get("/api/shipments/1").status_code == 401
+
+
+# ---------- Impact ----------
+
+
+# A stored forecast row for one of the shipment's products.
+def add_assessment(db, shipment, name, risk, sku=None, **fields):
+    product = Product(sku=sku or f"IMP-{shipment.id}-{name}", name=name)
+    db.add(product)
+    db.flush()
+    row = ImpactAssessment(
+        shipment_id=shipment.id,
+        product_id=product.id,
+        risk_level=risk,
+        explanation=fields.pop("explanation", f"{name} explained"),
+        suggested_actions=fields.pop("suggested_actions", []),
+        created_at=fields.pop("created_at", datetime(2026, 11, 28, 3, 0, tzinfo=UTC)),
+        **fields,
+    )
+    db.add(row)
+    db.flush()
+    return product
+
+
+# The card shows the worst risk across the shipment's products.
+def test_list_card_shows_the_worst_risk(as_user, db):  # noqa: F811
+    shipment = seed_shipment(db)
+    add_assessment(db, shipment, "Apron", RiskLevel.none)
+    add_assessment(db, shipment, "Oven", RiskLevel.high)
+    add_assessment(db, shipment, "Lid", RiskLevel.unknown)
+    [card] = as_user("user_a").get("/api/shipments").json()
+    assert card["risk_level"] == "high"
+
+
+# Each card has its own shipment's risk; a shipment never assessed has none.
+def test_list_risk_is_per_shipment(as_user, db):  # noqa: F811
+    assessed, fresh = seed_shipment(db, po_number="PO-1"), seed_shipment(db, po_number="PO-2")
+    add_assessment(db, assessed, "Oven", RiskLevel.medium)
+    cards = {c["po_number"]: c for c in as_user("user_a").get("/api/shipments").json()}
+    assert (cards["PO-1"]["risk_level"], cards["PO-2"]["risk_level"]) == ("medium", None)
+
+
+# The detail carries every product's forecast, worst first, with when it was made.
+def test_detail_shows_impact_worst_first(as_user, db):  # noqa: F811
+    shipment = seed_shipment(db)
+    add_assessment(db, shipment, "Apron", RiskLevel.none, stockout_date=date(2027, 2, 1), available_date=date(2026, 12, 14), gap_days=0, units_short=0)
+    oven = add_assessment(
+        db, shipment, "Oven", RiskLevel.high,
+        stockout_date=date(2026, 12, 7), available_date=date(2026, 12, 14), gap_days=7, units_short=210,
+        explanation="Sells out Dec 7 during the promo.", suggested_actions=["pause_promotion", "enable_preorders"],
+        created_at=datetime(2026, 11, 28, 4, 0, tzinfo=UTC),
+    )
+    add_assessment(db, shipment, "Lid", RiskLevel.low, stockout_date=date(2026, 12, 15), available_date=date(2026, 12, 14), gap_days=0, units_short=0)
+    body = as_user("user_a").get(f"/api/shipments/{shipment.id}").json()
+    assert body["risk_level"] == "high"
+    assert body["impact_assessed_at"] == "2026-11-28T04:00:00Z"
+    assert [p["name"] for p in body["impact"]] == ["Oven", "Lid", "Apron"]
+    assert body["impact"][0] == {
+        "product_id": oven.id,
+        "name": "Oven",
+        "risk_level": "high",
+        "stockout_date": "2026-12-07",
+        "available_date": "2026-12-14",
+        "gap_days": 7,
+        "units_short": 210,
+        "explanation": "Sells out Dec 7 during the promo.",
+        "suggested_actions": ["pause_promotion", "enable_preorders"],
+    }
+
+
+# Unknown numbers stay null rather than zero.
+def test_detail_impact_keeps_unknowns_null(as_user, db):  # noqa: F811
+    shipment = seed_shipment(db)
+    add_assessment(db, shipment, "Trivet", RiskLevel.unknown, stockout_date=date(2026, 12, 4))
+    [row] = as_user("user_a").get(f"/api/shipments/{shipment.id}").json()["impact"]
+    assert (row["available_date"], row["gap_days"], row["units_short"]) == (None, None, None)
+
+
+# A shipment never assessed has no impact and no risk.
+def test_detail_without_assessment_has_empty_impact(as_user, db):  # noqa: F811
+    shipment = seed_shipment(db)
+    body = as_user("user_a").get(f"/api/shipments/{shipment.id}").json()
+    assert (body["risk_level"], body["impact_assessed_at"], body["impact"]) == (None, None, [])

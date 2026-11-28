@@ -10,7 +10,9 @@ from app.config import settings
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep loggers that already exist: migrations also run inside the test process (tests/conftest.py),
+    # and the default would silence every app logger created before them.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = SQLModel.metadata
 
