@@ -11,6 +11,7 @@ from typing import Literal
 from sqlalchemy import func
 from sqlmodel import Session, select
 
+from app.agents.memory import complete_tasks_for_update
 from app.models import Email, ReviewStatus, Shipment, TimelineEvent, Update
 from app.notifications.review import CHANGE_EVENTS, apply_update
 
@@ -50,6 +51,8 @@ def accept_update(session: Session, update: Update) -> Review:
             ),
         ]
     )
+    # An accepted fact can fulfil a task the memory agent was waiting on (e.g. pickup_confirmed).
+    complete_tasks_for_update(session, update)
     return Review("accepted", applied.changes, applied.conflicts)
 
 

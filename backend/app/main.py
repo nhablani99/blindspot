@@ -1,9 +1,12 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agents.routes import router as memory_router
+from app.agents.scheduler import INTERVAL_MINUTES, build_scheduler
 from app.auth import require_user
 from app.checkpoint import close_checkpointer, get_checkpointer
 from app.config import settings
@@ -17,14 +20,25 @@ from app.po.routes import router as po_router
 from app.shipments.routes import router as shipments_router
 from app.updates.routes import router as updates_router
 
+logger = logging.getLogger(__name__)
+
 
 # Open the checkpointer before taking traffic and release its pool on shutdown. Its setup() builds
 # indexes CONCURRENTLY, which waits for every older open transaction; at startup there are none.
+# The memory agent's scheduler starts after it and stops first.
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     get_checkpointer()
-    yield
-    close_checkpointer()
+    scheduler = build_scheduler() if settings.scheduler_enabled else None
+    if scheduler:
+        scheduler.start()
+        logger.info("memory_scheduler_started every_minutes=%d", INTERVAL_MINUTES)
+    try:
+        yield
+    finally:
+        if scheduler:
+            scheduler.shutdown(wait=False)
+        close_checkpointer()
 
 
 app = FastAPI(title="Inbound API", lifespan=lifespan)
@@ -37,6 +51,7 @@ app.include_router(updates_router)
 app.include_router(emails_router)
 app.include_router(shipments_router)
 app.include_router(comms_router)
+app.include_router(memory_router)
 
 app.add_middleware(
     CORSMiddleware,

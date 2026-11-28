@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     elevenlabs_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"
     elevenlabs_model_id: str = "eleven_multilingual_v2"  # the documented default model
 
+    # Automatic reminders (app/agents/). Without a key, reminders are not sent (and not logged as sent).
+    resend_api_key: str | None = None
+    # Must be on a domain verified in Resend; resend.dev only delivers to the Resend account's own address.
+    resend_from: str = "Blindspot <onboarding@resend.dev>"
+    # Runs check_overdue_tasks every 5 minutes inside the API process; turn off for one-off scripts.
+    scheduler_enabled: bool = True
+
     # Stockout forecasting (app/impact/): days from ETA to sellable stock, and the promo sales multiplier.
     impact_customs_buffer_days: int = 3
     impact_delivery_buffer_days: int = 1
