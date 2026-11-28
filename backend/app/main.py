@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.checkpoint import close_checkpointer, get_checkpointer
 from app.config import settings
+from app.comms.routes import router as comms_router
 from app.conversations.routes import router as conversations_router
 from app.emails.routes import router as emails_router
 from app.intake.routes import router as intake_router
@@ -34,6 +35,7 @@ app.include_router(notifications_router)
 app.include_router(updates_router)
 app.include_router(emails_router)
 app.include_router(shipments_router)
+app.include_router(comms_router)
 
 app.add_middleware(
     CORSMiddleware,

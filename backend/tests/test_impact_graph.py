@@ -44,7 +44,8 @@ def test_accept_through_the_graph_assesses_the_shipment(agent, db):
     assert row.explanation == f"explained {product.id}"
     assert len(agent.explainer.calls) == 1
     state = thread_state(db, agent.saver, update)
-    assert state.next == ()
+    # Medium risk goes on to the communications step, which waits for the drafts' review.
+    assert state.next == ("comms_review",)
     assert state.values["impact"] == {"risk_level": "medium", "products": 1}
 
 

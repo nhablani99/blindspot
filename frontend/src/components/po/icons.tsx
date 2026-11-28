@@ -51,6 +51,15 @@ export function BellIcon({ className }: IconProps) {
   );
 }
 
+// Hash, for team channels on small screens.
+export function ChannelIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M6.5 2.75 5.25 13.25M10.75 2.75 9.5 13.25M3 6h10.25M2.75 10H13" />
+    </svg>
+  );
+}
+
 // Speaker, for reading a notification aloud.
 export function SpeakerIcon({ className }: IconProps) {
   return (

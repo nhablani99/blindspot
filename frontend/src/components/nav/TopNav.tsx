@@ -5,9 +5,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { UserButton, useAuth } from "@clerk/nextjs";
 import { listConversations } from "@/lib/api";
 import { useNotifications } from "@/components/notifications/NotificationsProvider";
-import { BellIcon, PlusIcon } from "@/components/po/icons";
+import { BellIcon, ChannelIcon, PlusIcon } from "@/components/po/icons";
 
-type Tab = "home" | "dashboard" | "orders" | "notifications";
+type Tab = "home" | "dashboard" | "orders" | "notifications" | "channels";
 
 type ItemProps = {
   href: string;
@@ -83,7 +83,7 @@ export function TopNav({ current, besideSidebar = false }: Props) {
     <header className="sticky top-0 z-30 px-4 pt-4 sm:px-6 sm:pt-6">
       <nav
         aria-label="Main"
-        className="nav-material mx-auto flex h-14 max-w-[880px] items-center gap-1 rounded-full border border-ink-900/[0.08] p-2 shadow-[0_8px_24px_rgba(18,17,19,0.06)]"
+        className="nav-material mx-auto flex h-14 max-w-[960px] items-center gap-1 rounded-full border border-ink-900/[0.08] p-2 shadow-[0_8px_24px_rgba(18,17,19,0.06)]"
       >
         <Link
           href="/"
@@ -109,7 +109,8 @@ export function TopNav({ current, besideSidebar = false }: Props) {
           <NavItem href={ordersHref} number="03" current={current === "orders"}>
             Orders
           </NavItem>
-          {/* A fourth text tab only fits from lg; below that the same link is a bell. */}
+          {/* The fourth and fifth text tabs only fit from lg; below that the same links are icons, and on
+              phones Channels has no room at all (it is linked from Notifications instead). */}
           <NavItem
             href="/notifications"
             number="04"
@@ -119,7 +120,21 @@ export function TopNav({ current, besideSidebar = false }: Props) {
           >
             Notifications
           </NavItem>
+          <NavItem href="/channels" number="05" current={current === "channels"} className="hidden lg:inline-flex">
+            Channels
+          </NavItem>
         </div>
+
+        <Link
+          href="/channels"
+          aria-current={current === "channels" ? "page" : undefined}
+          aria-label="Channels"
+          className={`hidden size-10 shrink-0 place-items-center rounded-full transition-colors duration-100 sm:grid lg:hidden ${
+            current === "channels" ? "bg-ink-900/[0.06] text-ink-900" : "text-ink-500 hover:bg-ink-900/[0.03] hover:text-ink-900"
+          }`}
+        >
+          <ChannelIcon />
+        </Link>
 
         <Link
           href="/notifications"

@@ -15,7 +15,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import Column, DateTime, LargeBinary, UniqueConstraint
+from sqlalchemy import CheckConstraint, Column, DateTime, Index, LargeBinary, UniqueConstraint
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -90,6 +90,15 @@ class RiskLevel(str, Enum):
     unknown = "unknown"  # no ETA, so no available date to compare against
     low = "low"  # lasts until the stock is available, with fewer than 3 days to spare
     none = "none"
+
+
+class Department(str, Enum):
+    """An internal team that receives channel posts (see app/comms/routing.py for who gets what)."""
+
+    marketing = "marketing"
+    store = "store"
+    operations = "operations"
+    support = "support"
 
 
 class TaskStatus(str, Enum):
@@ -290,18 +299,62 @@ class Task(SQLModel, table=True):
 
 
 class MessageSent(SQLModel, table=True):
+    """An outgoing message: to an external contact (email), or to an internal department (channel post)."""
+
     __tablename__ = "messages_sent"
+    __table_args__ = (
+        CheckConstraint(
+            "(recipient_id IS NULL) <> (department IS NULL)", name="ck_messages_sent_one_destination"
+        ),
+    )
     id: Optional[int] = Field(default=None, primary_key=True)
     shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE", index=True)
-    recipient_id: int = Field(foreign_key="contacts.id", ondelete="RESTRICT", index=True)
+    # Exactly one of recipient_id (an external contact) and department (an internal channel) is set.
+    recipient_id: Optional[int] = Field(default=None, foreign_key="contacts.id", ondelete="RESTRICT", index=True)
+    department: Optional[Department] = Field(default=None, sa_column=text_enum(Department, nullable=True))
     # The send log outlives the task or update that prompted it.
     task_id: Optional[int] = Field(default=None, foreign_key="tasks.id", ondelete="SET NULL", index=True)
     update_id: Optional[int] = Field(default=None, foreign_key="updates.id", ondelete="SET NULL", index=True)
     subject: str
     body: str
     auto_sent: bool  # True = memory agent sent it without asking
-    status: str = "draft"  # draft -> approved -> sent / failed
+    status: str = "draft"  # draft -> approved -> sent / failed, or draft -> discarded
     sent_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+# ---------- Internal team channel ----------
+
+
+class TeamMember(SQLModel, table=True):
+    """Someone on an account owner's team who reads one department's channel."""
+
+    __tablename__ = "team_members"
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "user_id", "department", name="uq_team_members_owner_user_department"),
+    )
+    id: Optional[int] = Field(default=None, primary_key=True)
+    # The Clerk user whose shipments this team works on; scopes what the member can read.
+    owner_user_id: str = Field(index=True)
+    user_id: str = Field(index=True)  # the member's own Clerk user
+    name: str
+    department: Department = Field(sa_column=text_enum(Department))
+
+
+class ChannelPost(SQLModel, table=True):
+    """An approved department message, shown in that department's channel."""
+
+    __tablename__ = "channel_posts"
+    __table_args__ = (Index("ix_channel_posts_department_posted_at", "department", "posted_at"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    department: Department = Field(sa_column=text_enum(Department))
+    shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE", index=True)
+    # Unique: one draft is posted at most once, so a double approve cannot post twice.
+    message_id: int = Field(foreign_key="messages_sent.id", ondelete="CASCADE", unique=True)
+    body: str
+    posted_at: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
+    # One "Got it" per post: the first person to acknowledge it.
+    acknowledged_by: Optional[str] = None  # Clerk user id
+    acknowledged_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 # ---------- PO intake conversations (the history sidebar) ----------

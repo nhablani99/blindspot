@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { readNotificationStream, type NotificationItem } from "@/lib/api";
+import { readNotificationStream, type ChannelPost, type NotificationItem } from "@/lib/api";
 
 type NotificationsState = {
   items: NotificationItem[] | null; // null until the first snapshot arrives
@@ -12,9 +12,13 @@ type NotificationsState = {
   // Be told when a shipment changes (its id), or when changes may have been missed while the stream
   // was down (null: reload everything). Returns the unsubscribe function.
   onShipmentChange: (listener: ShipmentListener) => () => void;
+  // Be told about a new or just-acknowledged team channel post, or (null) that posts may have been
+  // missed while the stream was down. Returns the unsubscribe function.
+  onChannelPost: (listener: ChannelListener) => () => void;
 };
 
 type ShipmentListener = (shipmentId: number | null) => void;
+type ChannelListener = (post: ChannelPost | null) => void;
 
 const NotificationsContext = createContext<NotificationsState | null>(null);
 
@@ -37,6 +41,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [connected, setConnected] = useState(false);
   const [generation, setGeneration] = useState(0);
   const shipmentListeners = useRef(new Set<ShipmentListener>());
+  const channelListeners = useRef(new Set<ChannelListener>());
   const hadSnapshot = useRef(false);
 
   useEffect(() => {
@@ -46,6 +51,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     let failures = 0;
     // Tell every subscribed page about a shipment change.
     const notify = (shipmentId: number | null) => shipmentListeners.current.forEach((listener) => listener(shipmentId));
+    // Tell every subscribed page about a channel post.
+    const notifyChannel = (post: ChannelPost | null) => channelListeners.current.forEach((listener) => listener(post));
 
     (async () => {
       while (!signal.aborted) {
@@ -58,13 +65,17 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
                 setConnected(true);
                 setItems(list);
                 // A reconnect: anything accepted while the stream was down was never announced.
-                if (hadSnapshot.current) notify(null);
+                if (hadSnapshot.current) {
+                  notify(null);
+                  notifyChannel(null);
+                }
                 hadSnapshot.current = true;
               },
               // Newest first: each addition goes on top (the server sends a batch oldest first).
               onAdd: (item) => setItems((list) => (list?.some((n) => n.id === item.id) ? list : [item, ...(list ?? [])])),
               onRemove: (id) => setItems((list) => list?.filter((n) => n.id !== id) ?? null),
               onShipmentUpdated: notify,
+              onChannelPost: notifyChannel,
             },
             signal,
           );
@@ -87,11 +98,15 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     shipmentListeners.current.add(listener);
     return () => void shipmentListeners.current.delete(listener);
   }, []);
+  const onChannelPost = useCallback((listener: ChannelListener) => {
+    channelListeners.current.add(listener);
+    return () => void channelListeners.current.delete(listener);
+  }, []);
 
   const value = useMemo<NotificationsState>(
     // Signed out, nothing is shown even if a previous user's list is still in state.
-    () => ({ items: isSignedIn ? items : null, connected: Boolean(isSignedIn) && connected, drop, refresh, onShipmentChange }),
-    [isSignedIn, items, connected, drop, refresh, onShipmentChange],
+    () => ({ items: isSignedIn ? items : null, connected: Boolean(isSignedIn) && connected, drop, refresh, onShipmentChange, onChannelPost }),
+    [isSignedIn, items, connected, drop, refresh, onShipmentChange, onChannelPost],
   );
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;
 }

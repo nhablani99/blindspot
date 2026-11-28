@@ -8,6 +8,7 @@ import { TopNav } from "@/components/nav/TopNav";
 import { useNotifications } from "@/components/notifications/NotificationsProvider";
 import { EmailSheet } from "@/components/notifications/EmailSheet";
 import { parseDay, shortDate } from "@/components/dashboard/deadlines";
+import { DraftsPanel } from "./DraftsPanel";
 import { RiskBadge } from "./RiskBadge";
 import { RouteBar } from "./RouteBar";
 import { ACTION_LABEL, EVENT_LABEL, impactFigures, lastFreeDayCountdown, STATUS_LABEL } from "./tracking";
@@ -323,6 +324,7 @@ export function ShipmentScreen({ id }: { id: number }) {
 
             <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
               <div className="order-2 flex flex-col gap-8 lg:order-1">
+                <DraftsPanel shipmentId={s.id} onOpenEmail={setOpenEmail} />
                 <Impact shipment={s} />
                 <Timeline events={s.timeline_events} onOpenEmail={setOpenEmail} />
                 <Tasks tasks={s.tasks} />

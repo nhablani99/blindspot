@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { ApiError, runIntake, type IntakeRunResult } from "@/lib/api";
@@ -48,6 +49,13 @@ export function NotificationsScreen() {
             <p className="mt-2 text-[15px] leading-relaxed text-ink-500">
               Updates read from your email. Nothing changes until you accept it.
             </p>
+            {/* Phones have no room for Channels in the nav, so it is reached from here. */}
+            <Link
+              href="/channels"
+              className="mt-3 inline-flex h-8 items-center text-[14px] text-ink-900 underline decoration-ink-900/20 underline-offset-4 transition-colors duration-100 hover:decoration-ink-900 sm:hidden"
+            >
+              Team channels
+            </Link>
           </div>
           <button
             type="button"

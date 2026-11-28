@@ -17,9 +17,13 @@ from app.auth import require_user
 from app.checkpoint import get_checkpointer
 from app.config import settings
 from app.db import get_session
+from app.comms.draft import ClaudeCommsDrafter, CommsDrafter, PlainCommsDrafter
+from app.comms.routing import should_notify
+from app.comms.service import discard_pending_drafts, draft_department_messages
+from app.impact.engine import worst_risk
 from app.impact.explain import ClaudeImpactExplainer, ImpactExplainer, PlainImpactExplainer
 from app.impact.service import assess_shipment, utc_today
-from app.intake.graph import build_intake_graph, thread_config
+from app.intake.graph import build_intake_graph, close_comms_reviews, thread_config
 from app.models import PurchaseOrder, ReviewStatus, Shipment, Update
 from app.notifications.decisions import Decision, Review, decide
 from app.notifications.speech import ElevenLabsSpeaker, Speaker, SpeechError
@@ -74,6 +78,14 @@ def get_impact_explainer() -> ImpactExplainer:
     return ClaudeImpactExplainer(_anthropic_client(settings.anthropic_api_key))
 
 
+# Claude-drafted department messages, or the plain-code template without an API key; overridden in tests.
+def get_comms_drafter() -> CommsDrafter:
+    if not settings.anthropic_api_key:
+        logger.warning("comms_drafter_without_api_key using=template")
+        return PlainCommsDrafter()
+    return ClaudeCommsDrafter(_anthropic_client(settings.anthropic_api_key))
+
+
 # The date forecasts are measured from; overridden in tests.
 def get_today() -> date:
     return utc_today()
@@ -100,16 +112,18 @@ def decision(
     session: Session = Depends(get_session),
     checkpointer: BaseCheckpointSaver = Depends(get_checkpointer),
     explainer: ImpactExplainer = Depends(get_impact_explainer),
+    drafter: CommsDrafter = Depends(get_comms_drafter),
     today: date = Depends(get_today),
 ) -> ReviewResult:
     update = _owned_update(session, user_id, update_id, lock=True)
     if update.status != ReviewStatus.pending:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This update was already {update.status.value}")
 
-    graph = build_intake_graph(session, checkpointer, explainer=explainer, today=lambda: today)
+    graph = build_intake_graph(session, checkpointer, explainer=explainer, today=lambda: today, drafter=drafter)
     if _paused_for(graph, update):
         final = graph.invoke(Command(resume=body.decision), thread_config(update.email_id))
         review = Review(**final["review"])
+        superseded = final.get("superseded", [])
         via = "graph"
     else:
         logger.warning(
@@ -117,9 +131,15 @@ def decision(
             user_id, update.id, thread_config(update.email_id)["configurable"]["thread_id"],
         )
         review = decide(session, update, body.decision)
-        if review.status == "accepted":  # the graph's impact node, done by hand
-            assess_shipment(session, update.shipment_id, explainer=explainer, today=today)
+        superseded = []
+        if review.status == "accepted":  # the graph's impact and comms_draft nodes, done by hand
+            rows = assess_shipment(session, update.shipment_id, explainer=explainer, today=today)
+            superseded = discard_pending_drafts(session, update.shipment_id, keep_update_id=update.id)
+            if should_notify(worst_risk(r.risk_level for r in rows)):
+                draft_department_messages(session, update.id, drafter=drafter)
         via = "direct"
+    # Older reviews whose drafts this accept discarded have nothing left to wait for.
+    close_comms_reviews(graph, session, superseded, {"superseded_by": update.id})
     session.commit()
     logger.info("update_reviewed user_id=%s update_id=%s status=%s via=%s", user_id, update.id, review.status, via)
     return ReviewResult(id=update.id, status=review.status, applied=review.applied, conflicts=review.conflicts)
