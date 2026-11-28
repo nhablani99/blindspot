@@ -307,11 +307,75 @@ export function getEmail(id: number, token: string | null) {
   return request<EmailDetail>("GET", `/api/emails/${id}`, token);
 }
 
+// ---------- Department drafts and team channels (backend/app/comms/routes.py) ----------
+
+export type Department = "marketing" | "store" | "operations" | "support";
+export const DEPARTMENTS: Department[] = ["marketing", "store", "operations", "support"];
+
+export type DepartmentDraft = {
+  id: number;
+  department: Department;
+  subject: string;
+  body: string;
+  status: "draft" | "sent" | "discarded";
+  update_id: number | null;
+  email_id: number | null;
+};
+
+export type ChannelPost = {
+  id: number;
+  department: Department;
+  shipment_id: number;
+  po_number: string;
+  body: string;
+  posted_at: string;
+  email_id: number | null;
+  acknowledged_by: string | null;
+  acknowledged_by_name: string | null;
+  acknowledged_at: string | null;
+  viewer_is_owner: boolean; // only the owner can open the shipment page and the source email
+};
+
+export type ChannelSummary = { department: Department; unacknowledged: number };
+
+export const MAX_DRAFT_CHARS = 2000; // the server's limit on an edited message
+
+// The shipment's department drafts waiting for review.
+export function getShipmentDrafts(shipmentId: number, token: string | null) {
+  return request<DepartmentDraft[]>("GET", `/api/shipments/${shipmentId}/drafts`, token);
+}
+
+// Post a draft to its department's channel; `body` is the edited text, or null to post it as written.
+export function approveDraft(id: number, body: string | null, token: string | null) {
+  return request<{ draft: DepartmentDraft; post: ChannelPost }>("POST", `/api/messages/${id}/approve`, token, body === null ? {} : { body });
+}
+
+// Drop a draft without posting it.
+export function discardDraft(id: number, token: string | null) {
+  return request<DepartmentDraft>("POST", `/api/messages/${id}/discard`, token);
+}
+
+// The channels the user can open, with posts still waiting for "Got it".
+export function listChannels(token: string | null) {
+  return request<ChannelSummary[]>("GET", "/api/channels", token);
+}
+
+// One department's posts, newest first.
+export function getChannel(department: Department, token: string | null) {
+  return request<ChannelPost[]>("GET", `/api/channels/${department}`, token);
+}
+
+// "Got it" on a post.
+export function acknowledgePost(id: number, token: string | null) {
+  return request<ChannelPost>("POST", `/api/channel-posts/${id}/acknowledge`, token);
+}
+
 export type StreamHandlers = {
   onSnapshot: (items: NotificationItem[]) => void;
   onAdd: (item: NotificationItem) => void;
   onRemove: (id: number) => void;
   onShipmentUpdated?: (shipmentId: number) => void;
+  onChannelPost?: (post: ChannelPost) => void; // a new post, or one just acknowledged: upsert it by id
 };
 
 // Read the live notification stream until it ends or `signal` aborts. EventSource cannot send the
@@ -365,6 +429,7 @@ function dispatchEvent(block: string, handlers: StreamHandlers) {
   else if (event === "notification") handlers.onAdd(payload as NotificationItem);
   else if (event === "removed") handlers.onRemove((payload as { id: number }).id);
   else if (event === "shipment_updated") handlers.onShipmentUpdated?.((payload as { shipment_id: number }).shipment_id);
+  else if (event === "channel_post" || event === "channel_post_acked") handlers.onChannelPost?.(payload as ChannelPost);
 }
 
 // Run the intake agent over unprocessed emails.
