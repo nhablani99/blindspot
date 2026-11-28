@@ -54,6 +54,16 @@ class ContactRole(str, Enum):
     internal = "internal"  # marketing, finance, ops...
 
 
+class ShipmentStatus(str, Enum):
+    booked = "booked"
+    in_transit = "in_transit"
+    at_port = "at_port"
+    customs_hold = "customs_hold"
+    cleared = "cleared"
+    out_for_delivery = "out_for_delivery"
+    delivered = "delivered"
+
+
 # ---------- People & products ----------
 
 
@@ -99,3 +109,29 @@ class POItem(SQLModel, table=True):
     product_id: int = Field(foreign_key="products.id", ondelete="RESTRICT", index=True)
     quantity: int
     unit_price: Optional[Decimal] = Field(default=None, max_digits=12, decimal_places=2)
+
+
+# ---------- Shipments ----------
+
+
+class Shipment(SQLModel, table=True):
+    __tablename__ = "shipments"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    # A PO's shipment history is kept: delete the shipments first, on purpose.
+    po_id: int = Field(foreign_key="purchase_orders.id", ondelete="RESTRICT", index=True)
+    status: ShipmentStatus = Field(
+        default=ShipmentStatus.booked,
+        sa_column=text_enum(ShipmentStatus, default=ShipmentStatus.booked),
+    )
+    current_eta: Optional[date] = None
+    last_free_day: Optional[date] = None
+    vessel: Optional[str] = None
+    # Every ID other parties use: this is what makes linking a simple query
+    container_no: Optional[str] = Field(default=None, index=True)
+    booking_no: Optional[str] = Field(default=None, index=True)
+    bl_no: Optional[str] = Field(default=None, index=True)
+    updated_at: datetime = Field(
+        default_factory=now,
+        sa_type=DateTime(timezone=True),
+        sa_column_kwargs={"onupdate": now},
+    )
