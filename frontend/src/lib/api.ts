@@ -1,0 +1,149 @@
+// Typed calls to the FastAPI backend. Shapes mirror backend/app/po/schemas.py.
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export type ParsedItem = { sku: string | null; name: string | null; quantity: number | null };
+
+export type ParsedPO = {
+  po_number: string | null;
+  supplier_name: string | null;
+  items: ParsedItem[];
+  expected_ready_date: string | null; // YYYY-MM-DD
+};
+
+export type SupplierMatch = { contact_id: number; name: string; company: string | null };
+export type ProductMatch = { product_id: number; sku: string; name: string };
+
+export type ParseResponse = {
+  parsed: ParsedPO;
+  supplier_match: SupplierMatch | null;
+  product_matches: (ProductMatch | null)[];
+};
+
+export type ConfirmRequest = {
+  po_number: string;
+  supplier_name: string;
+  supplier_email: string | null;
+  items: { sku: string | null; name: string; quantity: number }[];
+  expected_ready_date: string | null;
+  conversation_id?: number | null;
+};
+
+export type ShipmentTask = {
+  id: number;
+  description: string;
+  party_name: string | null;
+  due_at: string;
+  status: "waiting" | "done" | "overdue" | "escalated";
+};
+
+export type Shipment = {
+  shipment_id: number;
+  status: string;
+  po_id: number;
+  po_number: string;
+  supplier_name: string;
+  supplier_created: boolean;
+  expected_ready_date: string | null;
+  due_dates_estimated: boolean;
+  items: { sku: string; name: string; quantity: number }[];
+  tasks: ShipmentTask[];
+};
+
+// A failed call, with the field the server blamed when it named one (e.g. "items.0.sku").
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly field: string | null = null,
+  ) {
+    super(message);
+  }
+}
+
+// Turn FastAPI's error bodies (string, {message, field}, or a validation list) into one message.
+function toApiError(status: number, body: unknown): ApiError {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") return new ApiError(detail, status);
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const d = detail as { message: string; field?: string | null };
+    return new ApiError(d.message, status, d.field ?? null);
+  }
+  if (status === 401) return new ApiError("Your session ended. Sign in again", status);
+  if (status === 422) return new ApiError("Some fields are missing or invalid", status);
+  return new ApiError("Something went wrong. Try again", status);
+}
+
+// Send a JSON request with the Clerk session token and return the parsed response, or throw ApiError.
+async function request<T>(method: "GET" | "POST" | "PATCH", path: string, token: string | null, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError("Could not reach the server", 0);
+  }
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw toApiError(res.status, json);
+  return json as T;
+}
+
+// Ask the backend to read a PO out of chat text. Saves nothing.
+export function parsePo(text: string, token: string | null) {
+  return request<ParseResponse>("POST", "/api/po/parse", token, { text });
+}
+
+// Save a confirmed PO and get back the shipment it opened.
+export function confirmPo(body: ConfirmRequest, token: string | null) {
+  return request<Shipment>("POST", "/api/po/confirm", token, body);
+}
+
+// ---------- Order conversations (history sidebar) ----------
+
+export type ChatMessage = { role: "user" | "agent"; text: string; tone?: "error" | null };
+
+export type ConversationSummary = {
+  id: number;
+  title: string;
+  status: "draft" | "booked";
+  updated_at: string;
+};
+
+export type Conversation = ConversationSummary & {
+  messages: ChatMessage[];
+  draft: Record<string, unknown> | null;
+  shipment: Shipment | null;
+  created_at: string;
+};
+
+export type ConversationPatch = {
+  title?: string;
+  messages?: ChatMessage[];
+  draft?: Record<string, unknown> | null;
+};
+
+// The signed-in user's conversations, most recently touched first.
+export function listConversations(token: string | null) {
+  return request<ConversationSummary[]>("GET", "/api/conversations", token);
+}
+
+// Start an empty conversation for a new order.
+export function createConversation(token: string | null) {
+  return request<Conversation>("POST", "/api/conversations", token);
+}
+
+// One conversation with its messages, draft and shipment.
+export function getConversation(id: number, token: string | null) {
+  return request<Conversation>("GET", `/api/conversations/${id}`, token);
+}
+
+// Save the given fields of a conversation; omitted fields are left alone.
+export function patchConversation(id: number, patch: ConversationPatch, token: string | null) {
+  return request<Conversation>("PATCH", `/api/conversations/${id}`, token, patch);
+}

@@ -4,3 +4,6 @@ sqlmodel==0.0.50
 psycopg[binary]==3.3.9
 pydantic-settings==2.16.3
 alembic==1.20.1
+anthropic==2.14.0
+rapidfuzz==3.14.6
+clerk-backend-api==7.1.1

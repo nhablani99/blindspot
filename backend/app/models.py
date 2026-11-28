@@ -236,7 +236,8 @@ class Task(SQLModel, table=True):
     __tablename__ = "tasks"
     id: Optional[int] = Field(default=None, primary_key=True)
     shipment_id: int = Field(foreign_key="shipments.id", ondelete="CASCADE", index=True)
-    party_id: int = Field(foreign_key="contacts.id", ondelete="RESTRICT", index=True)  # who we're waiting on
+    # Who we're waiting on; None until known (e.g. the forwarder at PO intake). Never auto-follow-up a None party.
+    party_id: Optional[int] = Field(default=None, foreign_key="contacts.id", ondelete="RESTRICT", index=True)
     description: str  # "Pickup confirmation"
     due_at: datetime = Field(sa_type=DateTime(timezone=True))
     status: TaskStatus = Field(
@@ -261,3 +262,26 @@ class MessageSent(SQLModel, table=True):
     auto_sent: bool  # True = memory agent sent it without asking
     status: str = "draft"  # draft -> approved -> sent / failed
     sent_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+# ---------- PO intake conversations (the history sidebar) ----------
+
+
+class IntakeConversation(SQLModel, table=True):
+    """One chat thread that takes one order from typed text to a shipment."""
+
+    __tablename__ = "intake_conversations"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True)  # Clerk user; conversations are private to them
+    title: str = "New order"
+    # Replace the whole list/dict to change them; in-place edits are not tracked.
+    messages: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
+    draft: Optional[dict] = Field(default=None, sa_column=Column(JSONB, nullable=True))  # the unsaved card
+    # The chat outlives a deleted shipment; it just stops pointing at it.
+    shipment_id: Optional[int] = Field(default=None, foreign_key="shipments.id", ondelete="SET NULL", index=True)
+    created_at: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
+    updated_at: datetime = Field(
+        default_factory=now,
+        sa_type=DateTime(timezone=True),
+        sa_column_kwargs={"onupdate": now},
+    )
