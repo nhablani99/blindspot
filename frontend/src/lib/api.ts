@@ -182,3 +182,73 @@ export type OrderRow = {
 export function listOrders(token: string | null) {
   return request<OrderRow[]>("GET", "/api/orders", token);
 }
+
+// ---------- Notifications (pending updates) ----------
+
+export type NotificationItem = {
+  id: number;
+  event_type: string;
+  summary: string;
+  confidence: number;
+  created_at: string;
+  po_number: string;
+  shipment_id: number;
+  conversation_id: number | null;
+  extracted: Record<string, unknown>;
+  email: { subject: string; from_address: string; received_at: string; folder: string };
+  link_method: string | null;
+  link_confidence: number | null;
+  check_closely: boolean;
+};
+
+export type ReviewResult = {
+  id: number;
+  status: "accepted" | "rejected";
+  applied: Record<string, string>;
+  conflicts: { field: string; kept: string; ignored: string }[];
+};
+
+export type IntakeRunResult = { processed: number; linked: number; unlinked: number; failed: number };
+
+// Window event fired whenever the pending count may have changed (review, inbox check).
+export const NOTIFICATIONS_CHANGED = "blindspot:notifications-changed";
+
+// The user's pending updates, newest first.
+export function listNotifications(token: string | null) {
+  return request<NotificationItem[]>("GET", "/api/notifications", token);
+}
+
+// How many updates wait for review.
+export function countNotifications(token: string | null) {
+  return request<{ pending: number }>("GET", "/api/notifications/count", token);
+}
+
+// Accept an update: it is applied to its shipment.
+export function acceptNotification(id: number, token: string | null) {
+  return request<ReviewResult>("POST", `/api/notifications/${id}/accept`, token);
+}
+
+// Reject an update: the shipment is left alone.
+export function rejectNotification(id: number, token: string | null) {
+  return request<ReviewResult>("POST", `/api/notifications/${id}/reject`, token);
+}
+
+// Run the intake agent over unprocessed emails.
+export function runIntake(token: string | null) {
+  return request<IntakeRunResult>("POST", "/api/intake/run", token);
+}
+
+// MP3 of a notification's summary, read by ElevenLabs.
+export async function speakNotification(id: number, token: string | null): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/notifications/${id}/speech`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    throw new ApiError("Could not reach the server", 0);
+  }
+  if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
+  return res.blob();
+}
