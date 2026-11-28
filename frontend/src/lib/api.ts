@@ -285,6 +285,32 @@ export type ReviewResult = {
 
 export type IntakeRunResult = { processed: number; linked: number; unlinked: number; failed: number };
 
+// Something the memory agent did or needs (backend/app/agents/routes.py AlertOut).
+export type MemoryAlert = {
+  id: number;
+  kind: "reminder_sent" | "escalated" | "task_ambiguous";
+  text: string;
+  shipment_id: number;
+  task_id: number | null;
+  message_id: number | null;
+  link: string; // the shipment page
+  created_at: string;
+};
+
+export type MemoryRunResult = {
+  marked_overdue: number;
+  sent: number;
+  escalated: number;
+  waiting: number;
+  failed: number;
+  channel_reminders: number;
+};
+
+// Run the memory agent now over the user's shipments: overdue tasks, reminders, escalations.
+export function runMemory(token: string | null) {
+  return request<MemoryRunResult>("POST", "/api/memory/run", token);
+}
+
 export type Decision = "accept" | "reject";
 
 // Accept (apply to the shipment) or reject (leave it alone) a pending update.
@@ -333,6 +359,7 @@ export type ChannelPost = {
   acknowledged_by: string | null;
   acknowledged_by_name: string | null;
   acknowledged_at: string | null;
+  reminded_at: string | null; // when the memory agent reminded the channel nobody had said "Got it"
   viewer_is_owner: boolean; // only the owner can open the shipment page and the source email
 };
 
@@ -376,6 +403,8 @@ export type StreamHandlers = {
   onRemove: (id: number) => void;
   onShipmentUpdated?: (shipmentId: number) => void;
   onChannelPost?: (post: ChannelPost) => void; // a new post, or one just acknowledged: upsert it by id
+  onMemoryAlert?: (alert: MemoryAlert) => void; // a reminder sent, or a task that needs the user
+  onChannelReminder?: (post: ChannelPost) => void; // a post nobody acknowledged within 4 hours
 };
 
 // Read the live notification stream until it ends or `signal` aborts. EventSource cannot send the
@@ -430,6 +459,8 @@ function dispatchEvent(block: string, handlers: StreamHandlers) {
   else if (event === "removed") handlers.onRemove((payload as { id: number }).id);
   else if (event === "shipment_updated") handlers.onShipmentUpdated?.((payload as { shipment_id: number }).shipment_id);
   else if (event === "channel_post" || event === "channel_post_acked") handlers.onChannelPost?.(payload as ChannelPost);
+  else if (event === "memory_alert") handlers.onMemoryAlert?.(payload as MemoryAlert);
+  else if (event === "channel_post_reminder") handlers.onChannelReminder?.(payload as ChannelPost);
 }
 
 // Run the intake agent over unprocessed emails.
