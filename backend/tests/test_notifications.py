@@ -9,7 +9,9 @@ from sqlmodel import select
 from app.auth import require_user
 from app.config import settings
 from app.db import get_session
+from app.impact.explain import PlainImpactExplainer
 from app.main import app
+from app.updates.routes import get_impact_explainer
 from app.models import (
     IntakeConversation,
     ReviewStatus,
@@ -26,6 +28,7 @@ from tests.test_intake_graph import seed_email, seed_shipment
 def as_user(db):
     """Returns a function that makes requests as the given Clerk user, on the rolled-back session."""
     app.dependency_overrides[get_session] = lambda: db
+    app.dependency_overrides[get_impact_explainer] = PlainImpactExplainer  # accepting never calls Claude here
 
     # Switch the signed-in user for subsequent requests.
     def sign_in(user_id: str) -> TestClient:
