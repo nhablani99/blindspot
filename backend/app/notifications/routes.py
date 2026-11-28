@@ -14,13 +14,14 @@ from typing import Any, Optional
 import anyio
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlmodel import Session, select
 from sse_starlette import EventSourceResponse
 
 from app.auth import require_user
 from app.db import engine, get_session
-from app.models import Email, EventType, IntakeConversation, PurchaseOrder, ReviewStatus, Shipment, Update
-from app.notifications.stream import notification_events
+from app.models import Email, EventType, IntakeConversation, PurchaseOrder, ReviewStatus, Shipment, TimelineEvent, Update
+from app.notifications.stream import Versions, notification_events
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,20 @@ def list_notifications(user_id: str = Depends(require_user), session: Session = 
 # ---------- Live stream ----------
 
 
+# Each of the user's shipments' version: when its row last changed and how many facts its timeline
+# holds. Counting events (not taking the newest id) also catches an accept that commits late, and
+# an accept that adds a fact without changing any shipment column. One grouped query.
+def shipment_versions(session: Session, user_id: str) -> Versions:
+    rows = session.exec(
+        select(Shipment.id, Shipment.updated_at, func.count(TimelineEvent.id))
+        .join(PurchaseOrder, PurchaseOrder.id == Shipment.po_id)
+        .outerjoin(TimelineEvent, TimelineEvent.shipment_id == Shipment.id)
+        .where(PurchaseOrder.user_id == user_id)
+        .group_by(Shipment.id, Shipment.updated_at)
+    ).all()
+    return {shipment_id: (updated_at, events) for shipment_id, updated_at, events in rows}
+
+
 @dataclass(frozen=True)
 class StreamTiming:
     poll_seconds: float = 3
@@ -126,7 +141,8 @@ def get_stream_timing() -> StreamTiming:
     return StreamTiming()
 
 
-# Server-sent events of the user's pending updates: a snapshot, then additions and removals.
+# Server-sent events of the user's pending updates (a snapshot, then additions and removals) and of
+# changes to their shipments.
 # Auth is checked once at connect; the stream only ever reads this user's rows.
 @router.get("/stream")
 async def stream(
@@ -143,9 +159,18 @@ async def stream(
     async def fetch() -> list[Notification]:
         return await anyio.to_thread.run_sync(read)
 
+    # Read every shipment's version in a worker thread.
+    def read_versions() -> Versions:
+        with session_factory() as session:
+            return shipment_versions(session, user_id)
+
+    # The shipment versions, without blocking the event loop.
+    async def fetch_versions() -> Versions:
+        return await anyio.to_thread.run_sync(read_versions)
+
     polls = math.ceil(timing.lifetime_seconds / timing.poll_seconds) if timing.poll_seconds else 0
     logger.info("notification_stream_open user_id=%s polls=%d", user_id, polls)
     return EventSourceResponse(
-        notification_events(fetch, poll_seconds=timing.poll_seconds, polls=polls),
+        notification_events(fetch, poll_seconds=timing.poll_seconds, polls=polls, fetch_versions=fetch_versions),
         ping=15,  # keeps proxies from closing a quiet connection
     )

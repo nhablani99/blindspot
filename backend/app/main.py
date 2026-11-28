@@ -12,6 +12,7 @@ from app.intake.routes import router as intake_router
 from app.notifications.routes import router as notifications_router
 from app.orders.routes import router as orders_router
 from app.po.routes import router as po_router
+from app.shipments.routes import router as shipments_router
 from app.updates.routes import router as updates_router
 
 
@@ -32,6 +33,7 @@ app.include_router(intake_router)
 app.include_router(notifications_router)
 app.include_router(updates_router)
 app.include_router(emails_router)
+app.include_router(shipments_router)
 
 app.add_middleware(
     CORSMiddleware,

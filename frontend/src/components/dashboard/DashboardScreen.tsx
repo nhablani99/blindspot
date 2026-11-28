@@ -1,20 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { listOrders, type OrderRow } from "@/lib/api";
+import { listOrders, listShipments, type OrderRow, type ShipmentCard } from "@/lib/api";
 import { StatusMark } from "@/components/history/StatusMark";
 import { TopNav } from "@/components/nav/TopNav";
+import { useNotifications } from "@/components/notifications/NotificationsProvider";
+import { ShipmentCards } from "@/components/shipments/ShipmentCards";
 import { NeedsReview } from "./NeedsReview";
 import { OrdersTable } from "./OrdersTable";
 import { Timeline } from "./Timeline";
 import { UpcomingList } from "./UpcomingList";
 import { STAGES, timelineWindow } from "./deadlines";
 
-// Dashboard: every order at a glance, by stage and on a deadline timeline.
+// Dashboard: every shipment as a live card, then every order by stage and on a deadline timeline.
 export function DashboardScreen() {
   const { getToken, isLoaded } = useAuth();
+  const { onShipmentChange } = useNotifications();
+  const [shipments, setShipments] = useState<ShipmentCard[] | null>(null);
+  const [shipmentsFailed, setShipmentsFailed] = useState(false);
   // "now" is taken in the browser when the orders arrive, and fixed for the visit so every marker is
   // judged against the same moment (a render-time Date would be frozen into the prerendered shell).
   const [data, setData] = useState<{ orders: OrderRow[]; now: Date } | null>(null);
@@ -22,18 +27,34 @@ export function DashboardScreen() {
   const [view, setView] = useState<"chart" | "table">("chart");
   const orders = data?.orders ?? null;
 
-  // Load every order once Clerk can hand out a token.
+  // Load the shipment cards and every order. A reload that fails keeps what is already shown.
+  const load = useCallback(
+    (isCancelled: () => boolean) => {
+      getToken().then((token) => {
+        listShipments(token)
+          .then((list) => !isCancelled() && (setShipments(list), setShipmentsFailed(false)))
+          .catch(() => !isCancelled() && setShipmentsFailed(true));
+        listOrders(token)
+          .then((list) => !isCancelled() && (setData({ orders: list, now: new Date() }), setFailed(false)))
+          .catch(() => !isCancelled() && setFailed(true));
+      });
+    },
+    [getToken],
+  );
+
+  // Load once Clerk can hand out a token, and again whenever the stream says a shipment changed
+  // (an accepted update moves its status, ETA and the stage counts).
   useEffect(() => {
     if (!isLoaded) return;
     let cancelled = false;
-    getToken()
-      .then(listOrders)
-      .then((list) => !cancelled && setData({ orders: list, now: new Date() }))
-      .catch(() => !cancelled && setFailed(true));
+    const isCancelled = () => cancelled;
+    load(isCancelled);
+    const unsubscribe = onShipmentChange(() => load(isCancelled));
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [isLoaded, getToken]);
+  }, [isLoaded, load, onShipmentChange]);
 
   const booked = orders?.filter((o) => o.stage !== "draft") ?? [];
   const drafts = orders?.filter((o) => o.stage === "draft") ?? [];
@@ -46,12 +67,14 @@ export function DashboardScreen() {
       <main className="mx-auto w-full max-w-[1280px] px-6 pt-12 sm:px-8 sm:pt-16">
         <h1 className="text-[32px] leading-tight font-medium tracking-[-0.02em] text-ink-900 sm:text-[40px]">Dashboard</h1>
         <p className="mt-2 text-[15px] leading-relaxed text-ink-500">
-          Every order&apos;s deadlines, from two weeks back to six weeks ahead
+          Where every shipment is now, and each order&apos;s deadlines from two weeks back to six weeks ahead
         </p>
 
         <NeedsReview />
 
-        {failed ? (
+        <ShipmentCards shipments={shipments} failed={shipmentsFailed} />
+
+        {failed && !data ? (
           <p role="status" className="mt-10 text-[14px] text-sodium-ink">
             Could not load your orders. Check your connection and reload the page
           </p>

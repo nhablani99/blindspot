@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { readNotificationStream, type NotificationItem } from "@/lib/api";
 
@@ -9,7 +9,12 @@ type NotificationsState = {
   connected: boolean;
   drop: (id: number) => void; // remove a card right away after a decision, before the stream says so
   refresh: () => void; // reconnect now for a fresh snapshot (after an inbox check or a 409)
+  // Be told when a shipment changes (its id), or when changes may have been missed while the stream
+  // was down (null: reload everything). Returns the unsubscribe function.
+  onShipmentChange: (listener: ShipmentListener) => () => void;
 };
+
+type ShipmentListener = (shipmentId: number | null) => void;
 
 const NotificationsContext = createContext<NotificationsState | null>(null);
 
@@ -23,7 +28,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-// One live notification stream per tab, shared by the nav badge, the dashboard and Notifications.
+// One live notification stream per tab, shared by the nav badge, the dashboard, shipment pages and Notifications.
 // The server ends each stream after a few minutes; this reconnects with a fresh Clerk token, and
 // backs off (1s, 2s, 4s ... 30s) while the server cannot be reached.
 export function NotificationsProvider({ children }: { children: ReactNode }) {
@@ -31,12 +36,16 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [connected, setConnected] = useState(false);
   const [generation, setGeneration] = useState(0);
+  const shipmentListeners = useRef(new Set<ShipmentListener>());
+  const hadSnapshot = useRef(false);
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn) return;
     const controller = new AbortController();
     const { signal } = controller;
     let failures = 0;
+    // Tell every subscribed page about a shipment change.
+    const notify = (shipmentId: number | null) => shipmentListeners.current.forEach((listener) => listener(shipmentId));
 
     (async () => {
       while (!signal.aborted) {
@@ -48,10 +57,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
                 failures = 0;
                 setConnected(true);
                 setItems(list);
+                // A reconnect: anything accepted while the stream was down was never announced.
+                if (hadSnapshot.current) notify(null);
+                hadSnapshot.current = true;
               },
               // Newest first: each addition goes on top (the server sends a batch oldest first).
               onAdd: (item) => setItems((list) => (list?.some((n) => n.id === item.id) ? list : [item, ...(list ?? [])])),
               onRemove: (id) => setItems((list) => list?.filter((n) => n.id !== id) ?? null),
+              onShipmentUpdated: notify,
             },
             signal,
           );
@@ -70,11 +83,15 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
   const drop = useCallback((id: number) => setItems((list) => list?.filter((n) => n.id !== id) ?? null), []);
   const refresh = useCallback(() => setGeneration((g) => g + 1), []);
+  const onShipmentChange = useCallback((listener: ShipmentListener) => {
+    shipmentListeners.current.add(listener);
+    return () => void shipmentListeners.current.delete(listener);
+  }, []);
 
   const value = useMemo<NotificationsState>(
     // Signed out, nothing is shown even if a previous user's list is still in state.
-    () => ({ items: isSignedIn ? items : null, connected: Boolean(isSignedIn) && connected, drop, refresh }),
-    [isSignedIn, items, connected, drop, refresh],
+    () => ({ items: isSignedIn ? items : null, connected: Boolean(isSignedIn) && connected, drop, refresh, onShipmentChange }),
+    [isSignedIn, items, connected, drop, refresh, onShipmentChange],
   );
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;
 }
