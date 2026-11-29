@@ -31,5 +31,6 @@ skills-lock.json
 !.env.local.example
 .pytest_cache/
 
-# Playwright MCP screenshots/logs
+# Playwright MCP / CLI screenshots, snapshots and logs
 .playwright-mcp/
+.playwright-cli/
