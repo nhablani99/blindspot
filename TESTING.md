@@ -217,6 +217,7 @@ cd backend && VOYAGE_LIVE=1 ./venv/bin/pytest -v tests/test_assistant_search_liv
 | 41 | `GET /api/search/debug`: 401 without a token, 404 unless `SEARCH_DEBUG_ENABLED`; shows each stage with ranks and scores, the rerank stage when on, Voyage being unavailable, and no other user's mail; 422 for a bad query | `test_search_debug.py` |
 | 42 | The chat route gives the tools its embedder, so a question in other words finds the email | `test_assistant_routes.py` |
 | 43 | **Live:** with real `voyage-4` embeddings, "problem at the port" ranks the terminal congestion email first and keeps unrelated mail out | `test_assistant_search_live.py` (`VOYAGE_LIVE=1`) |
+| 44 | The mock inbox includes the demo email: terminal congestion delays the berth for MSKU7731026 / PO-1042, and it never says "port" (so the search demo is purely by meaning) | `test_seed_inbox.py` |
 
 ## The semantic cut-off
 
@@ -240,17 +241,45 @@ Voyage model, or search starts missing obvious answers or showing unrelated mail
 `/search-debug` shows for a handful of real questions. The reranker only reorders what passed the
 cut-off; its scores are not a threshold (Voyage does not document them as comparable across queries).
 
+## Demo data
+
+The mock inbox (`app/seed_inbox.py`) includes one email written for the search demo, from
+`ops@harbor-forwarding.example`, received Nov 22:
+
+> **LBCT congestion: MSC Aurora berth delayed (MSKU7731026)**: heavy congestion at the Long Beach container
+> terminal; MSC Aurora, carrying MSKU7731026 (PO-1042), now berths Nov 28 instead of Nov 24.
+
+It continues the seeded story (that container was rolled onto MSC Aurora) and never says "port", so
+"problem at the port" can only find it by meaning. With real `voyage-4` vectors it ranks first as a
+semantic-only match (distance 0.646), followed by "delayed at Busan" (0.687) and "rolled to next vessel"
+(0.703); the freight newsletter (0.724) stays out. It is also a real ETA change, so intake turns it into
+a delay notification.
+
+To set it up for your Clerk user (safe to run again: emails already present are skipped):
+
+```bash
+cd backend
+./venv/bin/python -m app.seed_inbox --user-id <your clerk user id>   # adds it, unprocessed
+./venv/bin/python -m app.assistant.indexing                          # indexes it now (one Voyage request)
+```
+
+Indexing it this way makes it searchable straight away while it stays **unprocessed**, so clicking
+**Check inbox** on Notifications during the demo still has intake read it live and raise the Nov 28
+delay notification.
+
 ## Manual test
 
-1. With all three keys set and the backfill run, open `/dashboard`, click **Ask** and try a question
-   whose words are not in the email, e.g. "Was there a problem at the port?". **Pass:** the lookup line
-   shows "Searching email", and the answer cites the matching email's sender and date.
+1. With all three keys set, the demo data above set up, open `/dashboard`, click **Ask** and ask
+   "Was there a problem at the port?". **Pass:** the lookup line shows "Searching email", and the answer
+   is about the Long Beach terminal congestion, citing `ops@harbor-forwarding.example` and Nov 22.
 2. Ask "Which shipments are at risk?". **Pass:** the answer matches the risk shown on the shipment cards,
    with no numbers that `get_impact` did not return.
 3. Click the mic, ask a question aloud, then stop. **Pass:** the text appears in the input for review and
    nothing is sent until you press send.
 4. Click **Read aloud** on a reply. **Pass:** the reply is spoken; clicking again stops it.
-5. With `SEARCH_DEBUG_ENABLED=true`, open `/search-debug` and search "problem at the port". **Pass:** the
-   matching email appears under Meaning (with its distance) but not Keyword, then in Merged and in
-   "Sent to the assistant"; hovering it highlights it in every column. Search a container number from
-   your mail: **Pass:** it appears under Keyword.
+5. With `SEARCH_DEBUG_ENABLED=true`, open `/search-debug` and search "problem at the port". **Pass:**
+   "LBCT congestion: MSC Aurora berth delayed" is first under Meaning (distance about 0.65) and absent
+   from Keyword, then first in Merged and in "Sent to the assistant"; hovering it highlights it in every
+   column. Search "MSKU7731026": **Pass:** the emails naming that container appear under Keyword.
+6. On Notifications, click **Check inbox**. **Pass:** a notification for the congestion email appears,
+   with the new ETA of Nov 28.
