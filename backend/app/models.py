@@ -148,8 +148,10 @@ class Product(SQLModel, table=True):
 
 class PurchaseOrder(SQLModel, table=True):
     __tablename__ = "purchase_orders"
+    # PO numbers come from each customer's own system, so two users can share one.
+    __table_args__ = (UniqueConstraint("user_id", "po_number", name="uq_purchase_orders_user_po_number"),)
     id: Optional[int] = Field(default=None, primary_key=True)
-    po_number: str = Field(unique=True, index=True)
+    po_number: str = Field(index=True)
     user_id: str = Field(index=True)  # Clerk user who created it
     # A contact that supplies POs cannot be deleted out from under them.
     supplier_id: int = Field(foreign_key="contacts.id", ondelete="RESTRICT", index=True)

@@ -176,6 +176,18 @@ def test_confirm_duplicate_po_number_returns_409(client, db):
     assert len(db.exec(select(Shipment)).all()) == 1
 
 
+# Another user's PO with the same number neither blocks this user nor is revealed to them.
+def test_confirm_po_number_used_by_another_user_succeeds(client, db):
+    supplier = seed_supplier(db)
+    seed_product(db)
+    db.add(PurchaseOrder(po_number="PO-1042", user_id="someone_else", supplier_id=supplier.id))
+    db.flush()
+    response = client.post("/api/po/confirm", json=po_body())
+    assert response.status_code == 201
+    owners = db.exec(select(PurchaseOrder.user_id).where(PurchaseOrder.po_number == "PO-1042")).all()
+    assert sorted(owners) == ["someone_else", "user_test"]
+
+
 # Required fields cannot be left empty.
 @pytest.mark.parametrize(
     "overrides",

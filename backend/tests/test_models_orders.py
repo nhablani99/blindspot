@@ -62,12 +62,22 @@ def test_product_sku_is_unique(db):
         make_product(db, sku="DO-5QT-RED")
 
 
-# Po number is unique.
+# Po number is unique for one user.
 def test_po_number_is_unique(db):
     supplier = make_supplier(db)
     make_po(db, supplier, "PO-1042")
     with pytest.raises(IntegrityError):
         make_po(db, supplier, "PO-1042")
+
+
+# Two users can each have a PO with the same number: numbers come from each customer's own system.
+def test_po_number_is_unique_per_user(db):
+    supplier = make_supplier(db)
+    make_po(db, supplier, "PO-1042")
+    other = PurchaseOrder(po_number="PO-1042", user_id="user_other", supplier_id=supplier.id)
+    db.add(other)
+    db.flush()
+    assert other.id is not None
 
 
 # Po created at is timezone aware utc.

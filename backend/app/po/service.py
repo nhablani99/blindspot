@@ -65,7 +65,9 @@ class ConfirmError(Exception):
 # Save a confirmed PO with its items, open a shipment and its starting tasks, all in one transaction.
 def confirm_po(session: Session, user_id: str, req: ConfirmRequest, now: datetime | None = None) -> ShipmentOut:
     now = now or datetime.now(UTC)
-    if session.exec(select(PurchaseOrder.id).where(PurchaseOrder.po_number == req.po_number)).first():
+    if session.exec(
+        select(PurchaseOrder.id).where(PurchaseOrder.user_id == user_id, PurchaseOrder.po_number == req.po_number)
+    ).first():
         raise ConfirmError(409, f"{req.po_number} is already on file", "po_number")
 
     # Resolve everything before writing, so a bad request leaves no partial rows.
