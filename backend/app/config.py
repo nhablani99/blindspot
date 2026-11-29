@@ -6,7 +6,7 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://inbound:inbound@localhost:5433/inbound"
     # Comma-separated so Railway can set it as a single env var.
-    cors_origins: str = "http://localhost:3000"
+    cors_origins: str = "http://localhost:3001"
 
     clerk_secret_key: str | None = None
     # PEM public key from Clerk's dashboard; when set, tokens are verified without a network call.

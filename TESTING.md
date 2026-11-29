@@ -59,9 +59,9 @@ cd frontend && pnpm test:e2e
 
 Google blocks automated browsers, so this one is checked by hand.
 
-1. Open a private window and go to `http://localhost:3000/sign-in`.
+1. Open a private window and go to `http://localhost:3001/sign-in`.
 2. Click **Continue with Google** and pick a Google account that is allowed to sign in.
-3. **Pass:** you land on the home page, `http://localhost:3000/`, and the account menu shows that Google account.
+3. **Pass:** you land on the home page, `http://localhost:3001/`, and the account menu shows that Google account.
 4. Sign out from the account menu. **Pass:** you are back on `/sign-in`.
 5. If sign-in is restricted in Clerk, also try an account that is *not* allowed.
    **Pass:** Clerk refuses it and you stay on `/sign-in`.
@@ -127,7 +127,7 @@ This sends one real email. Use a contact address your Resend sender can deliver 
    docker exec blindspot-db-1 psql -U inbound -d inbound \
      -c "update tasks set due_at = now() - interval '1 hour' where id = <task id>;"
    ```
-3. Open `http://localhost:3000/notifications` and click **Run reminders**.
+3. Open `http://localhost:3001/notifications` and click **Run reminders**.
    **Pass:** the status line says "1 reminder sent", **Agent activity** shows "Sent a reminder to
    <contact> about Commercial invoice for <PO>" with a **View** link, and the email arrives
    (check spam). The ask reads "We are still missing the commercial invoice for <PO>. Could you
