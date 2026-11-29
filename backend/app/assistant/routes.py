@@ -19,9 +19,9 @@ from pydantic import BaseModel, field_validator
 from sqlmodel import Session, select
 from sse_starlette import EventSourceResponse
 
-from app.assistant.embeddings import Embedder
+from app.assistant.embeddings import Embedder, Reranker
 from app.assistant.graph import build_assistant_graph, claude_chat_model, read_only_session, thread_config, visible_messages
-from app.assistant.indexing import configured_embedder
+from app.assistant.indexing import configured_embedder, configured_reranker
 from app.assistant.stt import ElevenLabsTranscriber, Transcriber, TranscriptionError
 from app.assistant.tools import AssistantContext, SessionFactory
 from app.auth import require_user
@@ -97,6 +97,11 @@ def get_tool_session_factory() -> SessionFactory:
 # Voyage embeddings for semantic email search, or None without a key (search is then keyword-only).
 def get_query_embedder() -> Optional[Embedder]:
     return configured_embedder()
+
+
+# The search reranker when RERANK_ENABLED is on, else None.
+def get_reranker() -> Optional[Reranker]:
+    return configured_reranker()
 
 
 # One ElevenLabs speech-to-text client per key and model.
@@ -194,6 +199,7 @@ def chat(
     model: BaseChatModel = Depends(get_chat_model),
     session_factory: SessionFactory = Depends(get_tool_session_factory),
     embedder: Optional[Embedder] = Depends(get_query_embedder),
+    reranker: Optional[Reranker] = Depends(get_reranker),
 ) -> EventSourceResponse:
     if body.conversation_id is None:
         conversation = AssistantConversation(user_id=user_id, title=body.message[:TITLE_CHARS])
@@ -205,7 +211,7 @@ def chat(
     info = {"id": conversation.id, "title": conversation.title}
     logger.info("assistant_question user_id=%s conversation_id=%s chars=%d", user_id, info["id"], len(body.message))
     graph = build_assistant_graph(model, checkpointer)
-    context = AssistantContext(user_id=user_id, session_factory=session_factory, embedder=embedder)
+    context = AssistantContext(user_id=user_id, session_factory=session_factory, embedder=embedder, reranker=reranker)
     return EventSourceResponse(_chat_events(graph, info, body.message, context), ping=15)
 
 

@@ -83,3 +83,54 @@ def test_timeout_raises_embedding_error():
     embedder, _ = embedder_with(slow)
     with pytest.raises(EmbeddingError):
         embedder(["a"], input_type="query")
+
+
+# ---------- Reranker ----------
+
+from app.assistant.embeddings import RerankError, VoyageReranker  # noqa: E402
+
+
+# A reranker whose requests are answered by `handler`; returns it and the requests it saw.
+def reranker_with(handler) -> tuple[VoyageReranker, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    # Record the request, then answer it.
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    return VoyageReranker("pa-test", model="rerank-3", transport=httpx.MockTransport(record)), seen
+
+
+# The request names the query, the documents and the model; scores come back in document order.
+def test_rerank_request_and_scores_in_document_order():
+    answer = {"data": [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.2}]}
+    reranker, seen = reranker_with(lambda r: httpx.Response(200, json=answer))
+    assert reranker("problem at the port", ["invoice text", "congestion text"]) == [0.2, 0.9]
+    [request] = seen
+    assert (request.method, str(request.url)) == ("POST", "https://api.voyageai.com/v1/rerank")
+    assert request.headers["Authorization"] == "Bearer pa-test"
+    assert json.loads(request.content) == {"query": "problem at the port", "documents": ["invoice text", "congestion text"], "model": "rerank-3"}
+
+
+# Nothing to rerank makes no request.
+def test_rerank_nothing_makes_no_request():
+    reranker, seen = reranker_with(lambda r: httpx.Response(500))
+    assert reranker("q", []) == []
+    assert seen == []
+
+
+# Errors, timeouts and answers missing a document all raise RerankError.
+@pytest.mark.parametrize(
+    "respond",
+    [
+        lambda r: httpx.Response(429, json={"detail": "slow down"}),
+        lambda r: httpx.Response(500, text="oops"),
+        lambda r: httpx.Response(200, json={"data": [{"index": 0, "relevance_score": 0.5}]}),  # one score for two documents
+        lambda r: httpx.Response(200, text="not json"),
+    ],
+)
+def test_rerank_failures_raise(respond):
+    reranker, _ = reranker_with(respond)
+    with pytest.raises(RerankError):
+        reranker("q", ["a", "b"])

@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.agents.routes import router as memory_router
 from app.agents.scheduler import INTERVAL_MINUTES, build_scheduler
+from app.assistant.debug import router as search_debug_router
 from app.assistant.routes import router as assistant_router
 from app.auth import require_user
 from app.checkpoint import close_checkpointer, get_checkpointer
@@ -54,6 +55,7 @@ app.include_router(shipments_router)
 app.include_router(comms_router)
 app.include_router(memory_router)
 app.include_router(assistant_router)
+app.include_router(search_debug_router)
 
 app.add_middleware(
     CORSMiddleware,

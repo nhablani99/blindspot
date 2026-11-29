@@ -148,8 +148,17 @@ This sends one real email. Use a contact address your Resend sender can deliver 
 # Testing the assistant (chat and email search)
 
 The assistant (`backend/app/assistant/`) answers questions from read-only tools scoped to the signed-in
-user, streams its reply, takes questions by voice and reads replies aloud. `search_emails` is hybrid:
-keyword matches plus semantic matches (Voyage AI embeddings compared in pgvector), merged by rank.
+user, streams its reply, takes questions by voice and reads replies aloud. `search_emails` runs the
+pipeline in `app/assistant/search.py` over `email_chunks` (each email's cleaned body, and ~400-word
+slices of its attachments):
+
+1. **Keyword:** Postgres full-text search (stemmed English), plus an `ILIKE` fallback so partial IDs
+   match ("7734512" finds MSKU7734512).
+2. **Semantic:** the query embedded by Voyage (`voyage-4`), nearest chunks through an HNSW index with
+   pgvector's iterative scan, within a cosine distance cut-off.
+3. **Merged:** one hit per email, combined by reciprocal rank fusion (k=60).
+4. **Reranked (optional):** Voyage `rerank-3`, when `RERANK_ENABLED` is on.
+5. **Results:** the top 5, with sender, date and the matching text.
 
 ## Setup
 
@@ -163,11 +172,15 @@ For the live test and real use, `backend/.env` also needs:
 - `ANTHROPIC_API_KEY` for answers, and `ELEVENLABS_API_KEY` for the mic and Read aloud.
 - `VOYAGE_API_KEY` for semantic search. Without it, search is keyword-only and says so. A key whose
   account has no payment method is limited to **3 requests and 10K tokens a minute**. Every email
-  intake reads, every assistant search and every live test run counts against that. Over the limit,
-  intake still reads email (vectors stay empty) and search falls back to keywords.
+  intake reads, every assistant search, every rerank and every live test run counts against that.
+  Over the limit, intake still writes chunks (vectors stay empty) and search falls back to keywords.
+- `RERANK_ENABLED=true` (optional, off by default) reranks results with `rerank-3`. It is a second
+  request per search, so leave it off on the free tier.
+- `SEARCH_DEBUG_ENABLED=true` (optional, off by default; keep off in production) turns on
+  `GET /api/search/debug` and the `/search-debug` page.
 
-Emails read before the key was set have no vectors. Embed them in batches (one request for up to 100
-texts):
+Emails read before chunking existed, or before the key was set, need the backfill. It writes missing
+chunks (no key needed) and embeds missing vectors in batches, one request for up to 100 chunks:
 
 ```bash
 cd backend && ./venv/bin/python -m app.assistant.indexing
@@ -176,7 +189,7 @@ cd backend && ./venv/bin/python -m app.assistant.indexing
 ## Run
 
 ```bash
-cd backend && ./venv/bin/pytest -v tests/test_assistant_*.py tests/test_embeddings.py tests/test_models_embeddings.py   # 76 tests
+cd backend && ./venv/bin/pytest -v tests/test_assistant_*.py tests/test_embeddings.py tests/test_models_chunks.py tests/test_chunking.py tests/test_search_debug.py   # 126 tests
 
 # Live: real Voyage embeddings, two requests (skipped unless asked for, and in CI)
 cd backend && VOYAGE_LIVE=1 ./venv/bin/pytest -v tests/test_assistant_search_live.py
@@ -192,18 +205,25 @@ cd backend && VOYAGE_LIVE=1 ./venv/bin/pytest -v tests/test_assistant_search_liv
 | 29 | `POST /api/assistant/chat`: 401 without a token; streams `conversation`, `tool`, `token`, `done` in order; 404 on another user's conversation; 422 for an empty or over-long question; 503 without an Anthropic key; model failures and endless tool calls end with an `error` event | `test_assistant_routes.py` |
 | 30 | Mic: audio becomes text; 415 not audio, 422 empty, 413 too large, 502 ElevenLabs failure, 503 without a key; the ElevenLabs request shape | `test_assistant_routes.py` |
 | 31 | Read aloud speaks only a saved reply (never browser text), cached on replay; unknown, user and other users' messages are refused | `test_assistant_routes.py` |
-| 32 | Embedding columns store vectors, are optional, and order by cosine distance | `test_models_embeddings.py` |
-| 33 | Voyage client: request shape, vectors in input order, every failure is an `EmbeddingError` | `test_embeddings.py` |
-| 34 | Intake embeds each email and its attachments' text; without an embedder or with Voyage failing, intake still succeeds and vectors stay empty | `test_assistant_indexing.py` |
-| 35 | Backfill embeds only missing vectors, many emails per request, split into capped batches; a failed batch is skipped | `test_assistant_indexing.py` |
-| 36 | Hybrid search: "problem at the port" finds a "terminal congestion" email by meaning; an email found both ways appears once as `both` and ranks first; unrelated mail is not a match; attachment matches quote the attachment; scoped to the user; keyword-only fallback when Voyage is down or not configured | `test_assistant_search.py` |
-| 37 | The chat route gives the tools its embedder, so a question in other words finds the email | `test_assistant_routes.py` |
-| 38 | **Live:** with real `voyage-4` embeddings, "problem at the port" ranks the terminal congestion email first and keeps unrelated mail out | `test_assistant_search_live.py` (`VOYAGE_LIVE=1`) |
+| 32 | `email_chunks`: optional vector, generated full-text column (stemming, whole identifiers), cascades with its email and attachment, HNSW and GIN indexes exist; emails and attachments have no vector column | `test_models_chunks.py` |
+| 33 | Voyage clients: embedding and rerank request shapes, results in input order, every failure is an `EmbeddingError` or `RerankError` | `test_embeddings.py` |
+| 34 | Cleaning drops quoted threads (Gmail, Apple, Outlook, wrapped headers), `>` lines, the `-- ` signature, phone footers and closing signature blocks, but keeps text after a mid-message sign-off; chunks are at most 400 words and overlap by 50 | `test_chunking.py` |
+| 35 | Intake writes chunks for each email and attachment and embeds them; without an embedder or with Voyage failing, chunks are still written (keyword search works) and intake succeeds; re-indexing fills only missing vectors, never duplicates | `test_assistant_indexing.py` |
+| 36 | Backfill chunks emails that have none, then embeds missing vectors in capped batches; works without a key; a failed batch is skipped and counted | `test_assistant_indexing.py` |
+| 37 | Search acceptance: "problem at the port" finds "terminal congestion" (semantic); "MSKU7734512" finds the exact container email (keyword); one user never sees another's mail, by any route | `test_assistant_search.py` |
+| 38 | Search details: word forms match, partial IDs and PO numbers match, odd punctuation never fails, quoted replies are not searched, an email found both ways is one `both` result ranked first, unrelated mail is not a match, attachment matches name the attachment, one long attachment is one result, at most five results | `test_assistant_search.py` |
+| 39 | The HNSW search finds this user's match behind 80 nearer chunks of another user (iterative scan) | `test_assistant_search.py` |
+| 40 | Reranking reorders the merged results; a failure keeps the merged order; it is off unless `RERANK_ENABLED` and a key are set; never called with no candidates | `test_assistant_search.py`, `test_assistant_indexing.py` |
+| 41 | `GET /api/search/debug`: 401 without a token, 404 unless `SEARCH_DEBUG_ENABLED`; shows each stage with ranks and scores, the rerank stage when on, Voyage being unavailable, and no other user's mail; 422 for a bad query | `test_search_debug.py` |
+| 42 | The chat route gives the tools its embedder, so a question in other words finds the email | `test_assistant_routes.py` |
+| 43 | **Live:** with real `voyage-4` embeddings, "problem at the port" ranks the terminal congestion email first and keeps unrelated mail out | `test_assistant_search_live.py` (`VOYAGE_LIVE=1`) |
 
 ## The semantic cut-off
 
-Semantic matches must be within cosine distance `SEMANTIC_MAX_DISTANCE` (0.62, in `app/assistant/tools.py`).
+Semantic matches must be within cosine distance `SEMANTIC_MAX_DISTANCE` (0.62, in `app/assistant/search.py`).
 It was set from measured `voyage-4` distances: true matches 0.44-0.58, clearly unrelated mail 0.73-0.89.
+The reranker only reorders what passed it; its scores are not a threshold (Voyage does not document them
+as comparable across queries).
 If you change the Voyage model, re-run the live test and re-measure before trusting search results.
 
 ## Manual test
@@ -216,3 +236,7 @@ If you change the Voyage model, re-run the live test and re-measure before trust
 3. Click the mic, ask a question aloud, then stop. **Pass:** the text appears in the input for review and
    nothing is sent until you press send.
 4. Click **Read aloud** on a reply. **Pass:** the reply is spoken; clicking again stops it.
+5. With `SEARCH_DEBUG_ENABLED=true`, open `/search-debug` and search "problem at the port". **Pass:** the
+   matching email appears under Meaning (with its distance) but not Keyword, then in Merged and in
+   "Sent to the assistant"; hovering it highlights it in every column. Search a container number from
+   your mail: **Pass:** it appears under Keyword.
