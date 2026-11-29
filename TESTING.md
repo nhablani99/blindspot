@@ -45,9 +45,9 @@ cd frontend && pnpm test:e2e
 | # | Scenario | Where |
 |---|---|---|
 | 1 | Sign up → verify → `/dashboard` | `frontend/e2e/auth.spec.ts` (expected failure: sign-in only) |
-| 2 | Sign in, correct credentials → `/dashboard` | `frontend/e2e/auth.spec.ts` |
+| 2 | Sign in, correct credentials → home (`/`) | `frontend/e2e/auth.spec.ts` |
 | 3 | Wrong password → error, stays on sign-in | `frontend/e2e/auth.spec.ts` |
-| 4 | Google sign-in → `/dashboard` | **Manual**, below |
+| 4 | Google sign-in → home (`/`) | **Manual**, below |
 | 5 | `/dashboard` signed out → `/sign-in` | `frontend/e2e/auth.spec.ts` |
 | 6 | Sign in after that redirect → `/dashboard` | `frontend/e2e/auth.spec.ts` |
 | 7 | Sign out → `/dashboard` → `/sign-in` | `frontend/e2e/auth.spec.ts` |
@@ -61,7 +61,7 @@ Google blocks automated browsers, so this one is checked by hand.
 
 1. Open a private window and go to `http://localhost:3000/sign-in`.
 2. Click **Continue with Google** and pick a Google account that is allowed to sign in.
-3. **Pass:** you land on `http://localhost:3000/dashboard` and the account menu shows that Google account.
+3. **Pass:** you land on the home page, `http://localhost:3000/`, and the account menu shows that Google account.
 4. Sign out from the account menu. **Pass:** you are back on `/sign-in`.
 5. If sign-in is restricted in Clerk, also try an account that is *not* allowed.
    **Pass:** Clerk refuses it and you stay on `/sign-in`.
