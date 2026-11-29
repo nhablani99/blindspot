@@ -11,7 +11,10 @@
    `E2E_CLERK_USER_USERNAME`. See `.env.example`.
 4. **Browser:** `cd frontend && pnpm exec playwright install chromium`
 5. **Database:** start Docker Desktop, then `docker compose up -d` from the repo root.
-   Postgres listens on **port 5433** (5432 is left for a Homebrew Postgres).
+   Postgres listens on **port 5433** (5432 is left for a Homebrew Postgres). The image is
+   `pgvector/pgvector:pg17-trixie` (Postgres 17 with pgvector, for the assistant's email search).
+   If your container was created from the old `postgres:17` image, run `docker compose up -d` again
+   to recreate it; your data stays in the `pgdata` volume.
    The model tests create and migrate their own `inbound_test` database; each test
    runs in a transaction that is rolled back.
 
@@ -141,3 +144,75 @@ This sends one real email. Use a contact address your Resend sender can deliver 
    same way and run reminders. **Pass:** a **Needs you** line naming the reasons, and the task's
    status is `escalated`.
 7. Restore the due dates, statuses and counts you changed.
+
+# Testing the assistant (chat and email search)
+
+The assistant (`backend/app/assistant/`) answers questions from read-only tools scoped to the signed-in
+user, streams its reply, takes questions by voice and reads replies aloud. `search_emails` is hybrid:
+keyword matches plus semantic matches (Voyage AI embeddings compared in pgvector), merged by rank.
+
+## Setup
+
+The automated tests need only the Docker database. Claude is a scripted fake chat model, ElevenLabs and
+Voyage are mocked transports or fakes, so no keys are used and nothing leaves the machine. The test
+setup hides `VOYAGE_API_KEY` from the app even when `backend/.env` has it, so no test calls Voyage by
+accident.
+
+For the live test and real use, `backend/.env` also needs:
+
+- `ANTHROPIC_API_KEY` for answers, and `ELEVENLABS_API_KEY` for the mic and Read aloud.
+- `VOYAGE_API_KEY` for semantic search. Without it, search is keyword-only and says so. A key whose
+  account has no payment method is limited to **3 requests and 10K tokens a minute**. Every email
+  intake reads, every assistant search and every live test run counts against that. Over the limit,
+  intake still reads email (vectors stay empty) and search falls back to keywords.
+
+Emails read before the key was set have no vectors. Embed them in batches (one request for up to 100
+texts):
+
+```bash
+cd backend && ./venv/bin/python -m app.assistant.indexing
+```
+
+## Run
+
+```bash
+cd backend && ./venv/bin/pytest -v tests/test_assistant_*.py tests/test_embeddings.py tests/test_models_embeddings.py   # 76 tests
+
+# Live: real Voyage embeddings, two requests (skipped unless asked for, and in CI)
+cd backend && VOYAGE_LIVE=1 ./venv/bin/pytest -v tests/test_assistant_search_live.py
+```
+
+## What is covered
+
+| # | Scenario | Where |
+|---|---|---|
+| 26 | Each tool returns the user's data only, including when the model passes another user's shipment id; filters and bad arguments | `backend/tests/test_assistant_tools.py` |
+| 27 | No tool takes a user id; it comes from the agent's runtime context, and a model that passes one cannot widen what it reads | `test_assistant_tools.py`, `test_assistant_graph.py` |
+| 28 | End to end: "Which shipments are at risk?" calls `list_shipments`, reads only this user's data, and saves the exchange on the conversation's thread; follow-ups see history; conversations are separate | `test_assistant_graph.py` |
+| 29 | `POST /api/assistant/chat`: 401 without a token; streams `conversation`, `tool`, `token`, `done` in order; 404 on another user's conversation; 422 for an empty or over-long question; 503 without an Anthropic key; model failures and endless tool calls end with an `error` event | `test_assistant_routes.py` |
+| 30 | Mic: audio becomes text; 415 not audio, 422 empty, 413 too large, 502 ElevenLabs failure, 503 without a key; the ElevenLabs request shape | `test_assistant_routes.py` |
+| 31 | Read aloud speaks only a saved reply (never browser text), cached on replay; unknown, user and other users' messages are refused | `test_assistant_routes.py` |
+| 32 | Embedding columns store vectors, are optional, and order by cosine distance | `test_models_embeddings.py` |
+| 33 | Voyage client: request shape, vectors in input order, every failure is an `EmbeddingError` | `test_embeddings.py` |
+| 34 | Intake embeds each email and its attachments' text; without an embedder or with Voyage failing, intake still succeeds and vectors stay empty | `test_assistant_indexing.py` |
+| 35 | Backfill embeds only missing vectors, many emails per request, split into capped batches; a failed batch is skipped | `test_assistant_indexing.py` |
+| 36 | Hybrid search: "problem at the port" finds a "terminal congestion" email by meaning; an email found both ways appears once as `both` and ranks first; unrelated mail is not a match; attachment matches quote the attachment; scoped to the user; keyword-only fallback when Voyage is down or not configured | `test_assistant_search.py` |
+| 37 | The chat route gives the tools its embedder, so a question in other words finds the email | `test_assistant_routes.py` |
+| 38 | **Live:** with real `voyage-4` embeddings, "problem at the port" ranks the terminal congestion email first and keeps unrelated mail out | `test_assistant_search_live.py` (`VOYAGE_LIVE=1`) |
+
+## The semantic cut-off
+
+Semantic matches must be within cosine distance `SEMANTIC_MAX_DISTANCE` (0.62, in `app/assistant/tools.py`).
+It was set from measured `voyage-4` distances: true matches 0.44-0.58, clearly unrelated mail 0.73-0.89.
+If you change the Voyage model, re-run the live test and re-measure before trusting search results.
+
+## Manual test
+
+1. With all three keys set and the backfill run, open `/dashboard`, click **Ask** and try a question
+   whose words are not in the email, e.g. "Was there a problem at the port?". **Pass:** the lookup line
+   shows "Searching email", and the answer cites the matching email's sender and date.
+2. Ask "Which shipments are at risk?". **Pass:** the answer matches the risk shown on the shipment cards,
+   with no numbers that `get_impact` did not return.
+3. Click the mic, ask a question aloud, then stop. **Pass:** the text appears in the input for review and
+   nothing is sent until you press send.
+4. Click **Read aloud** on a reply. **Pass:** the reply is spoken; clicking again stops it.
