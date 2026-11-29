@@ -126,6 +126,7 @@ class AlertKind(str, Enum):
 class Contact(SQLModel, table=True):
     __tablename__ = "contacts"
     id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True)  # Clerk user whose address book this is; never shared across accounts
     name: str
     email: str = Field(index=True)
     company: Optional[str] = None
@@ -135,8 +136,11 @@ class Contact(SQLModel, table=True):
 
 class Product(SQLModel, table=True):
     __tablename__ = "products"
+    # Each user's catalog and stock figures are their own; SKUs come from their own system, so two can share one.
+    __table_args__ = (UniqueConstraint("user_id", "sku", name="uq_products_user_sku"),)
     id: Optional[int] = Field(default=None, primary_key=True)
-    sku: str = Field(unique=True, index=True)
+    user_id: str = Field(index=True)  # Clerk user whose catalog this is
+    sku: str = Field(index=True)
     name: str
     stock_on_hand: int = 0
     daily_sales_rate: float = 0  # units sold per day (a rate, not money)

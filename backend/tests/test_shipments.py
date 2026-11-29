@@ -12,6 +12,7 @@ from app.models import (
     EventType,
     POItem,
     Product,
+    PurchaseOrder,
     ImpactAssessment,
     ReviewStatus,
     RiskLevel,
@@ -27,7 +28,7 @@ from tests.test_notifications import as_user, seed_update  # noqa: F401  (as_use
 # Give a shipment's PO lines: (product name, quantity) pairs.
 def add_items(db, shipment, lines):
     for i, (name, quantity) in enumerate(lines):
-        product = Product(sku=f"SKU-{shipment.id}-{i}", name=name)
+        product = Product(user_id=db.get(PurchaseOrder, shipment.po_id).user_id, sku=f"SKU-{shipment.id}-{i}", name=name)
         db.add(product)
         db.flush()
         db.add(POItem(po_id=shipment.po_id, product_id=product.id, quantity=quantity))
@@ -155,7 +156,7 @@ def test_detail_timeline_event_without_update_has_no_email(as_user, db):  # noqa
 # Only tasks still open are listed (done ones are not), soonest due first, with who we wait on.
 def test_detail_lists_open_tasks_only(as_user, db):  # noqa: F811
     shipment = seed_shipment(db)
-    broker = Contact(name="Ana Ruiz", email="ana@clearpath.example", company="ClearPath Customs", role=ContactRole.broker)
+    broker = Contact(user_id=db.get(PurchaseOrder, shipment.po_id).user_id, name="Ana Ruiz", email="ana@clearpath.example", company="ClearPath Customs", role=ContactRole.broker)
     db.add(broker)
     db.flush()
     due = lambda day: datetime(2026, 12, day, 17, tzinfo=UTC)  # noqa: E731
@@ -193,7 +194,7 @@ def test_detail_without_token_returns_401(monkeypatch):
 
 # A stored forecast row for one of the shipment's products.
 def add_assessment(db, shipment, name, risk, sku=None, **fields):
-    product = Product(sku=sku or f"IMP-{shipment.id}-{name}", name=name)
+    product = Product(user_id=db.get(PurchaseOrder, shipment.po_id).user_id, sku=sku or f"IMP-{shipment.id}-{name}", name=name)
     db.add(product)
     db.flush()
     row = ImpactAssessment(

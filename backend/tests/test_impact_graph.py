@@ -7,7 +7,7 @@ from sqlmodel import select
 
 from app.config import settings
 from app.impact.explain import ClaudeImpactExplainer, PlainImpactExplainer
-from app.models import ImpactAssessment, POItem, Product, RiskLevel, Shipment
+from app.models import ImpactAssessment, POItem, Product, PurchaseOrder, RiskLevel, Shipment
 from app.updates.routes import get_impact_explainer
 from tests.test_notifications import seed_update
 from tests.test_review_graph import agent, intake_one, thread_state  # noqa: F401  (agent is a fixture)
@@ -15,7 +15,7 @@ from tests.test_review_graph import agent, intake_one, thread_state  # noqa: F40
 
 # A product on the shipment's PO: 30 units at 10/day, out Nov 23 when today is Nov 20.
 def add_product(db, shipment: Shipment, sku="OVEN") -> Product:
-    product = Product(sku=sku, name="Dutch oven 5qt red", stock_on_hand=30, daily_sales_rate=10)
+    product = Product(user_id=db.get(PurchaseOrder, shipment.po_id).user_id, sku=sku, name="Dutch oven 5qt red", stock_on_hand=30, daily_sales_rate=10)
     db.add(product)
     db.flush()
     db.add(POItem(po_id=shipment.po_id, product_id=product.id, quantity=400))

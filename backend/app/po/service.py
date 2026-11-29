@@ -22,20 +22,20 @@ from app.po.schemas import (
 logger = logging.getLogger(__name__)
 
 
-# Contacts that can supply a PO. Contacts and products are small per importer, so load them whole.
-def load_suppliers(session: Session) -> list[Contact]:
-    return list(session.exec(select(Contact).where(Contact.role == ContactRole.factory)))
+# This user's contacts that can supply a PO. Contacts and products are small per importer, so load them whole.
+def load_suppliers(session: Session, user_id: str) -> list[Contact]:
+    return list(session.exec(select(Contact).where(Contact.user_id == user_id, Contact.role == ContactRole.factory)))
 
 
-# Every product, for SKU and name matching.
-def load_products(session: Session) -> list[Product]:
-    return list(session.exec(select(Product)))
+# This user's products, for SKU and name matching.
+def load_products(session: Session, user_id: str) -> list[Product]:
+    return list(session.exec(select(Product).where(Product.user_id == user_id)))
 
 
 # Attach supplier and per-item product matches to a parsed PO, for the confirmation card.
-def preview_matches(session: Session, parsed: ParsedPO) -> ParseResponse:
-    supplier = match_supplier(parsed.supplier_name, load_suppliers(session))
-    products = load_products(session)
+def preview_matches(session: Session, user_id: str, parsed: ParsedPO) -> ParseResponse:
+    supplier = match_supplier(parsed.supplier_name, load_suppliers(session, user_id))
+    products = load_products(session, user_id)
     matches = [match_product(i.sku, i.name, products) for i in parsed.items]
     return ParseResponse(
         parsed=parsed,
@@ -71,10 +71,10 @@ def confirm_po(session: Session, user_id: str, req: ConfirmRequest, now: datetim
         raise ConfirmError(409, f"{req.po_number} is already on file", "po_number")
 
     # Resolve everything before writing, so a bad request leaves no partial rows.
-    supplier = match_supplier(req.supplier_name, load_suppliers(session))
+    supplier = match_supplier(req.supplier_name, load_suppliers(session, user_id))
     if supplier is None and not req.supplier_email:
         raise ConfirmError(422, f"No contact matches {req.supplier_name}. Add their email to create one.", "supplier_email")
-    products = load_products(session)
+    products = load_products(session, user_id)
     matched = [match_product(item.sku, item.name, products) for item in req.items]
     for idx, (item, product) in enumerate(zip(req.items, matched)):
         if product is None and not item.sku:
@@ -92,6 +92,7 @@ def confirm_po(session: Session, user_id: str, req: ConfirmRequest, now: datetim
         supplier_created = supplier is None
         if supplier is None:
             supplier = Contact(
+                user_id=user_id,
                 name=req.supplier_name, company=req.supplier_name, email=req.supplier_email, role=ContactRole.factory
             )
             session.add(supplier)
@@ -102,7 +103,7 @@ def confirm_po(session: Session, user_id: str, req: ConfirmRequest, now: datetim
         for item, product in zip(req.items, matched):
             if product is None:
                 key = normalize_sku(item.sku)
-                product = created.get(key) or Product(sku=item.sku, name=item.name)
+                product = created.get(key) or Product(user_id=user_id, sku=item.sku, name=item.name)
                 created[key] = product
                 session.add(product)
             line_products.append(product)

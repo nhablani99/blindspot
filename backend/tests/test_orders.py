@@ -40,8 +40,8 @@ def as_user(db):
 
 # A booked order: PO with items, a shipment, two tasks, and the conversation it came from.
 def seed_booked(db, user_id="user_a", po_number="PO-1042", ready=date(2026, 12, 15), status=ShipmentStatus.booked):
-    supplier = Contact(name="Li Wei", email=f"{po_number}@yantian.example", company="Yantian Cookware", role=ContactRole.factory)
-    product = Product(sku=f"SKU-{po_number}", name="Dutch oven 5qt red")
+    supplier = Contact(user_id=user_id, name="Li Wei", email=f"{po_number}@yantian.example", company="Yantian Cookware", role=ContactRole.factory)
+    product = Product(user_id=user_id, sku=f"SKU-{po_number}", name="Dutch oven 5qt red")
     db.add_all([supplier, product])
     db.flush()
     po = PurchaseOrder(po_number=po_number, user_id=user_id, supplier_id=supplier.id, expected_ready_date=ready)

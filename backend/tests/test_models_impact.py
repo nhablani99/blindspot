@@ -11,11 +11,11 @@ from app.models import Contact, ContactRole, ImpactAssessment, Product, Purchase
 
 # A shipment on a new PO, and a product, both flushed.
 def make_shipment_and_product(db, sku="DO-5QT-RED"):
-    supplier = Contact(name="Li Wei", email=f"{sku}@yantian.example", role=ContactRole.factory)
+    supplier = Contact(user_id="user_test", name="Li Wei", email=f"{sku}@yantian.example", role=ContactRole.factory)
     db.add(supplier)
     db.flush()
     po = PurchaseOrder(po_number=f"PO-{sku}", user_id="user_test", supplier_id=supplier.id)
-    product = Product(sku=sku, name="Dutch oven 5qt red", stock_on_hand=100, daily_sales_rate=10)
+    product = Product(user_id="user_test", sku=sku, name="Dutch oven 5qt red", stock_on_hand=100, daily_sales_rate=10)
     db.add_all([po, product])
     db.flush()
     shipment = Shipment(po_id=po.id, current_eta=date(2026, 12, 10))

@@ -46,10 +46,12 @@ def use_extractor(stub):
     return stub
 
 
-# Seed the supplier and product the example PO refers to.
-def seed_catalog(db):
-    supplier = Contact(name="Li Wei", email="sales@yantian-cookware.cn", company="Yantian Cookware", role=ContactRole.factory)
-    product = Product(sku="DO-5QT-RED", name="Dutch oven 5qt red")
+# Seed the supplier and product the example PO refers to, owned by `user_id`.
+def seed_catalog(db, user_id="user_test"):
+    supplier = Contact(
+        user_id=user_id, name="Li Wei", email="sales@yantian-cookware.cn", company="Yantian Cookware", role=ContactRole.factory
+    )
+    product = Product(user_id=user_id, sku="DO-5QT-RED", name="Dutch oven 5qt red")
     db.add_all([supplier, product])
     db.flush()
     return supplier, product
@@ -121,6 +123,21 @@ def test_parse_reports_no_match_for_unknown_supplier_and_product(client, db):
         )
     )
     body = client.post("/api/po/parse", json={"text": "Ningbo Glassworks 50 x GL-12 glass jar"}).json()
+    assert body["supplier_match"] is None
+    assert body["product_matches"] == [None]
+
+
+# Another user's supplier and product are never matched, so their names never reach this user's card.
+def test_parse_never_matches_another_users_catalog(client, db):
+    seed_catalog(db, user_id="someone_else")
+    use_extractor(
+        StubExtractor(
+            result=ParsedPO(
+                supplier_name="Yantian Cookware Co.", items=[ParsedItem(sku="DO-5QT-RED", name="Dutch oven", quantity=2000)]
+            )
+        )
+    )
+    body = client.post("/api/po/parse", json={"text": TEXT}).json()
     assert body["supplier_match"] is None
     assert body["product_matches"] == [None]
 

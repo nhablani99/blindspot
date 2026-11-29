@@ -32,17 +32,19 @@ def client(db):
     app.dependency_overrides.clear()
 
 
-# Seed the supplier the example PO refers to.
-def seed_supplier(db):
-    supplier = Contact(name="Li Wei", email="sales@yantian-cookware.cn", company="Yantian Cookware", role=ContactRole.factory)
+# Seed the supplier the example PO refers to, owned by `user_id`.
+def seed_supplier(db, user_id="user_test"):
+    supplier = Contact(
+        user_id=user_id, name="Li Wei", email="sales@yantian-cookware.cn", company="Yantian Cookware", role=ContactRole.factory
+    )
     db.add(supplier)
     db.flush()
     return supplier
 
 
-# Seed one product.
-def seed_product(db, sku="DO-5QT-RED", name="Dutch oven 5qt red"):
-    product = Product(sku=sku, name=name)
+# Seed one product, owned by `user_id`.
+def seed_product(db, sku="DO-5QT-RED", name="Dutch oven 5qt red", user_id="user_test"):
+    product = Product(user_id=user_id, sku=sku, name=name)
     db.add(product)
     db.flush()
     return product
@@ -156,6 +158,30 @@ def test_confirm_creates_unknown_supplier_from_email(client, db):
     assert response.json()["supplier_created"] is True
     contact = db.exec(select(Contact).where(Contact.email == "orders@ningbo-glass.example")).one()
     assert (contact.company, contact.role) == ("Ningbo Glassworks", ContactRole.factory)
+
+
+# Another user's supplier is unknown to this user: they must give an email, and get their own contact.
+def test_confirm_never_uses_another_users_supplier(client, db):
+    theirs = seed_supplier(db, user_id="someone_else")
+    seed_product(db)
+    assert client.post("/api/po/confirm", json=po_body()).json()["detail"]["field"] == "supplier_email"
+    response = client.post("/api/po/confirm", json=po_body(supplier_email="orders@yantian.example"))
+    assert response.status_code == 201
+    po = db.exec(select(PurchaseOrder).where(PurchaseOrder.user_id == "user_test")).one()
+    mine = db.get(Contact, po.supplier_id)
+    assert mine.id != theirs.id
+    assert (mine.user_id, mine.email) == ("user_test", "orders@yantian.example")
+
+
+# Another user's product with the same SKU is not reused: this user gets their own, with their own stock.
+def test_confirm_never_uses_another_users_product(client, db):
+    seed_supplier(db)
+    theirs = seed_product(db, user_id="someone_else")
+    assert client.post("/api/po/confirm", json=po_body()).status_code == 201
+    [mine] = db.exec(select(Product).where(Product.sku == "DO-5QT-RED", Product.user_id == "user_test")).all()
+    assert mine.id != theirs.id
+    po = db.exec(select(PurchaseOrder).where(PurchaseOrder.user_id == "user_test")).one()
+    assert db.exec(select(POItem.product_id).where(POItem.po_id == po.id)).all() == [mine.id]
 
 
 # An unknown supplier without an email is refused, and nothing is saved.

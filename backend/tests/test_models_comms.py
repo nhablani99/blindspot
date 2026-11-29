@@ -19,7 +19,7 @@ from app.models import (
 
 # A shipment on a new PO, flushed.
 def make_shipment(db, po_number="PO-COMMS-1"):
-    supplier = Contact(name="Li Wei", email=f"{po_number}@yantian.example", role=ContactRole.factory)
+    supplier = Contact(user_id="user_owner", name="Li Wei", email=f"{po_number}@yantian.example", role=ContactRole.factory)
     db.add(supplier)
     db.flush()
     po = PurchaseOrder(po_number=po_number, user_id="user_owner", supplier_id=supplier.id)
@@ -75,7 +75,7 @@ def test_department_draft_needs_no_recipient(db):
 @pytest.mark.parametrize("with_contact, with_department", [(False, False), (True, True)])
 def test_message_has_exactly_one_destination(db, with_contact, with_department):
     shipment = make_shipment(db)
-    contact = Contact(name="Ops", email="ops@trucker.example", role=ContactRole.trucker)
+    contact = Contact(user_id="user_owner", name="Ops", email="ops@trucker.example", role=ContactRole.trucker)
     db.add(contact)
     db.flush()
     db.add(

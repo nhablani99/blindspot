@@ -71,7 +71,7 @@ class FakePdfReader:
 
 # A PO with its shipment, owned by the given user.
 def seed_shipment(db, po_number="PO-1042", user_id="user_a", container_no=None):
-    supplier = Contact(name="Li Wei", email=f"{po_number}@yantian.example", company="Yantian Cookware", role=ContactRole.factory)
+    supplier = Contact(user_id=user_id, name="Li Wei", email=f"{po_number}@yantian.example", company="Yantian Cookware", role=ContactRole.factory)
     db.add(supplier)
     db.flush()
     po = PurchaseOrder(po_number=po_number, user_id=user_id, supplier_id=supplier.id)

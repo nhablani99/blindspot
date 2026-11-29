@@ -11,8 +11,8 @@ from app.models import Contact, ContactRole, MessageSent, PurchaseOrder, Shipmen
 
 # Insert a shipment plus a trucker contact; return both.
 def make_shipment_and_trucker(db):
-    supplier = Contact(name="Li Wei", email="sales@yantian-cookware.cn", role=ContactRole.factory)
-    trucker = Contact(name="Dana Ruiz", email="dispatch@harbor-trucking.example", role=ContactRole.trucker)
+    supplier = Contact(user_id="user_test", name="Li Wei", email="sales@yantian-cookware.cn", role=ContactRole.factory)
+    trucker = Contact(user_id="user_test", name="Dana Ruiz", email="dispatch@harbor-trucking.example", role=ContactRole.trucker)
     db.add_all([supplier, trucker])
     db.flush()
     po = PurchaseOrder(po_number="PO-1042", user_id="user_test", supplier_id=supplier.id)

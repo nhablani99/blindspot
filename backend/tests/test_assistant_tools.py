@@ -82,7 +82,7 @@ def test_list_shipments_status_filter_and_bad_arguments(db):
 def test_get_shipment_by_po_or_container(db):
     shipment = shipment_for(db)
     po = db.get(PurchaseOrder, shipment.po_id)
-    product = Product(sku="OVEN", name="Dutch oven", stock_on_hand=30, daily_sales_rate=10)
+    product = Product(user_id=po.user_id, sku="OVEN", name="Dutch oven", stock_on_hand=30, daily_sales_rate=10)
     db.add(product)
     db.flush()
     due = datetime(2026, 12, 5, 17, tzinfo=UTC)

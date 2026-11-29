@@ -12,15 +12,15 @@ from app.models import Contact, ContactRole, POItem, Product, PurchaseOrder
 
 # Insert a supplier contact and return it with its id.
 def make_supplier(db, email="sales@yantian-cookware.cn"):
-    supplier = Contact(name="Li Wei", email=email, company="Yantian Cookware", role=ContactRole.factory)
+    supplier = Contact(user_id="user_test", name="Li Wei", email=email, company="Yantian Cookware", role=ContactRole.factory)
     db.add(supplier)
     db.flush()
     return supplier
 
 
 # Insert a product and return it with its id.
-def make_product(db, sku="DO-5QT-RED"):
-    product = Product(sku=sku, name="Dutch oven 5qt", stock_on_hand=420, daily_sales_rate=35.0)
+def make_product(db, sku="DO-5QT-RED", user_id="user_test"):
+    product = Product(user_id=user_id, sku=sku, name="Dutch oven 5qt", stock_on_hand=420, daily_sales_rate=35.0)
     db.add(product)
     db.flush()
     return product
@@ -55,7 +55,13 @@ def test_contact_round_trips_role_as_enum(db):
     assert db.get(Contact, supplier.id).role is ContactRole.factory
 
 
-# Product sku is unique.
+# Two users can each have a product with the same SKU.
+def test_product_sku_is_unique_per_user(db):
+    make_product(db, sku="DO-5QT-RED")
+    assert make_product(db, sku="DO-5QT-RED", user_id="user_other").id is not None
+
+
+# Product sku is unique for one user.
 def test_product_sku_is_unique(db):
     make_product(db, sku="DO-5QT-RED")
     with pytest.raises(IntegrityError):

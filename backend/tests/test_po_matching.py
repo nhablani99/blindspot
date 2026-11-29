@@ -6,12 +6,12 @@ from app.po.matching import match_product, match_supplier, normalize_sku
 
 # A supplier contact as it would come back from the database.
 def contact(id, name, company=None):
-    return Contact(id=id, name=name, email=f"c{id}@example.com", company=company, role=ContactRole.factory)
+    return Contact(id=id, user_id="user_test", name=name, email=f"c{id}@example.com", company=company, role=ContactRole.factory)
 
 
 # A product as it would come back from the database.
 def product(id, sku, name):
-    return Product(id=id, sku=sku, name=name)
+    return Product(id=id, user_id="user_test", sku=sku, name=name)
 
 
 # ---------- SKU normalization ----------

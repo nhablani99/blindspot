@@ -9,7 +9,7 @@ from app.config import Settings
 from app.impact.engine import ImpactConfig
 from app.impact.explain import Explained, ImpactFacts, PlainImpactExplainer, fallback_explanation
 from app.impact.service import assess_shipment, impact_config
-from app.models import ImpactAssessment, POItem, Product, RiskLevel, Shipment, ShipmentStatus
+from app.models import ImpactAssessment, POItem, Product, PurchaseOrder, RiskLevel, Shipment, ShipmentStatus
 from tests.test_intake_graph import seed_shipment
 
 TODAY = date(2026, 12, 1)
@@ -29,7 +29,7 @@ class StubExplainer:
 
 # A product and a line for it on the shipment's PO.
 def add_line(db, shipment: Shipment, sku: str, stock=100, rate=10.0, promo=None, quantity=500) -> Product:
-    product = Product(sku=sku, name=f"Product {sku}", stock_on_hand=stock, daily_sales_rate=rate, next_promo_date=promo)
+    product = Product(user_id=db.get(PurchaseOrder, shipment.po_id).user_id, sku=sku, name=f"Product {sku}", stock_on_hand=stock, daily_sales_rate=rate, next_promo_date=promo)
     db.add(product)
     db.flush()
     db.add(POItem(po_id=shipment.po_id, product_id=product.id, quantity=quantity))

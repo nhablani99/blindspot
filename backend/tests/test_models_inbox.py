@@ -11,7 +11,7 @@ from app.models import Attachment, Contact, ContactRole, Email, PurchaseOrder, S
 
 # Insert a shipment (with PO and supplier) and return it.
 def make_shipment(db):
-    supplier = Contact(name="Li Wei", email="sales@yantian-cookware.cn", role=ContactRole.factory)
+    supplier = Contact(user_id="user_test", name="Li Wei", email="sales@yantian-cookware.cn", role=ContactRole.factory)
     db.add(supplier)
     db.flush()
     po = PurchaseOrder(po_number="PO-1042", user_id="user_test", supplier_id=supplier.id)

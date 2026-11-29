@@ -122,7 +122,7 @@ def test_sends_logs_and_announces_a_reminder(db):
 
 # A contact who emailed about this shipment counts as linked to it (address case ignored).
 def test_contact_who_emailed_about_the_shipment_is_reminded(db):
-    trucker = Contact(name="Sam Ortiz", email="dispatch@trucks.example", company="Ortiz Trucking", role=ContactRole.trucker)
+    trucker = Contact(user_id="user_a", name="Sam Ortiz", email="dispatch@trucks.example", company="Ortiz Trucking", role=ContactRole.trucker)
     db.add(trucker)
     db.flush()
     task = seed_task(db, party=trucker.id)
@@ -285,7 +285,7 @@ def test_failing_rule_escalates_with_reason(db, fields, why):
 
 # A contact who has nothing to do with this shipment is never emailed.
 def test_contact_not_on_the_shipment_escalates(db):
-    stranger = Contact(name="Ann Lee", email="ann@elsewhere.example", role=ContactRole.trucker)
+    stranger = Contact(user_id="user_a", name="Ann Lee", email="ann@elsewhere.example", role=ContactRole.trucker)
     db.add(stranger)
     db.flush()
     task = seed_task(db, party=stranger.id)

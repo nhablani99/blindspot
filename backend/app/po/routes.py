@@ -51,7 +51,7 @@ def parse_po(
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
     parsed = drop_unsupported_ids(parsed, body.text)
     logger.info("po_parsed user_id=%s items=%d has_po_number=%s", user_id, len(parsed.items), parsed.po_number is not None)
-    return preview_matches(session, parsed)
+    return preview_matches(session, user_id, parsed)
 
 
 # Save a confirmed PO and open its shipment; returns what the shipment card shows.

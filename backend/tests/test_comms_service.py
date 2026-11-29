@@ -7,7 +7,7 @@ from sqlmodel import select
 from app.comms.draft import Draft, PlainCommsDrafter, ShipmentContext
 from app.comms.routing import DepartmentBrief
 from app.comms.service import discard_pending_drafts, draft_department_messages
-from app.models import Department, EventType, ImpactAssessment, MessageSent, Product, RiskLevel
+from app.models import Department, EventType, ImpactAssessment, MessageSent, Product, PurchaseOrder, RiskLevel
 from tests.test_notifications import seed_update
 
 
@@ -25,7 +25,7 @@ class StubDrafter:
 
 # A product with a stored assessment on the shipment.
 def add_assessment(db, shipment, sku, risk=RiskLevel.high, actions=("pause_promotion", "enable_preorders"), promo=date(2026, 12, 5)):
-    product = Product(sku=sku, name=f"Product {sku}", stock_on_hand=30, daily_sales_rate=10, next_promo_date=promo)
+    product = Product(user_id=db.get(PurchaseOrder, shipment.po_id).user_id, sku=sku, name=f"Product {sku}", stock_on_hand=30, daily_sales_rate=10, next_promo_date=promo)
     db.add(product)
     db.flush()
     db.add(
