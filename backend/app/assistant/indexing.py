@@ -18,10 +18,40 @@ from app.models import Attachment, Email
 
 logger = logging.getLogger(__name__)
 
+# Backfill sends many emails per request: keys without a payment method get only a few requests a
+# minute. Each request stays well under Voyage's limits (1,000 inputs; 320K tokens for voyage-4, and
+# ~400K characters is roughly 100K tokens), so long PDF attachments cannot make one request too large.
+BACKFILL_BATCH_TEXTS = 100
+BACKFILL_BATCH_CHARS = 400_000
+
 
 # The email as one document: its subject, then its body.
 def email_text(email: Email) -> str:
     return f"{email.subject}\n\n{email.body}"
+
+
+# The rows to embed for one email, in order: the email itself, then each attachment with text.
+def _documents(session: Session, email: Email) -> list[tuple[Email | Attachment, str]]:
+    attachments = session.exec(select(Attachment).where(Attachment.email_id == email.id).order_by(Attachment.id))
+    return [(email, email_text(email))] + [(a, a.extracted_text) for a in attachments if a.extracted_text and a.extracted_text.strip()]
+
+
+# Embed the documents in one call and stage their vectors; False (vectors left empty) when Voyage fails.
+def _embed(session: Session, documents: list[tuple[Email | Attachment, str]], embedder: Embedder) -> bool:
+    try:
+        vectors = embedder([text for _, text in documents], input_type="document")
+    except EmbeddingError as e:
+        logger.warning("email_embedding_failed email_ids=%s error=%s", sorted({_email_id(r) for r, _ in documents}), e)
+        return False
+    for (row, _), vector in zip(documents, vectors):
+        row.embedding = vector
+        session.add(row)
+    return True
+
+
+# The email a document row belongs to.
+def _email_id(row: Email | Attachment) -> int:
+    return row.email_id if isinstance(row, Attachment) else row.id
 
 
 # Embed the email and its attachments' text in one call and stage the vectors on the session. Returns
@@ -30,34 +60,37 @@ def embed_email(session: Session, email_id: int, embedder: Embedder) -> bool:
     email = session.get(Email, email_id)
     if email.embedding is not None:
         return True
-    attachments = [
-        a
-        for a in session.exec(select(Attachment).where(Attachment.email_id == email.id).order_by(Attachment.id))
-        if a.extracted_text and a.extracted_text.strip()
-    ]
-    try:
-        vectors = embedder([email_text(email), *(a.extracted_text for a in attachments)], input_type="document")
-    except EmbeddingError as e:
-        logger.warning("email_embedding_failed email_id=%s error=%s", email.id, e)
-        return False
-    email.embedding = vectors[0]
-    for attachment, vector in zip(attachments, vectors[1:]):
-        attachment.embedding = vector
-    session.add_all([email, *attachments])
-    return True
+    return _embed(session, _documents(session, email), embedder)
 
 
-# Embed every email that has no vector yet, one transaction each; returns how many were embedded.
+# Groups of emails' documents, each within the batch limits (an email's documents stay together).
+def _batches(per_email: list[list[tuple[Email | Attachment, str]]]) -> list[list[tuple[Email | Attachment, str]]]:
+    batches: list[list[tuple[Email | Attachment, str]]] = []
+    current: list[tuple[Email | Attachment, str]] = []
+    for documents in per_email:
+        chars = sum(len(t) for _, t in current) + sum(len(t) for _, t in documents)
+        if current and (len(current) + len(documents) > BACKFILL_BATCH_TEXTS or chars > BACKFILL_BATCH_CHARS):
+            batches.append(current)
+            current = []
+        current = current + documents
+    if current:
+        batches.append(current)
+    return batches
+
+
+# Embed every email that has no vector yet, many per request and one transaction per request; a
+# failed request is rolled back and skipped. Returns how many emails were embedded.
 def backfill_embeddings(session: Session, embedder: Embedder) -> int:
-    email_ids = session.exec(select(Email.id).where(Email.embedding.is_(None)).order_by(Email.id)).all()
+    emails = session.exec(select(Email).where(Email.embedding.is_(None)).order_by(Email.id)).all()
     embedded = 0
-    for email_id in email_ids:
-        if embed_email(session, email_id, embedder):
+    for batch in _batches([_documents(session, e) for e in emails]):
+        emails_in_batch = sum(isinstance(row, Email) for row, _ in batch)
+        if _embed(session, batch, embedder):
             session.commit()
-            embedded += 1
+            embedded += emails_in_batch
         else:
             session.rollback()
-    logger.info("email_embedding_backfill embedded=%d of=%d", embedded, len(email_ids))
+    logger.info("email_embedding_backfill embedded=%d of=%d", embedded, len(emails))
     return embedded
 
 

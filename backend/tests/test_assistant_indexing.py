@@ -5,6 +5,7 @@ import math
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 
+from app.assistant import indexing
 from app.assistant.embeddings import EmbeddingError
 from app.assistant.indexing import backfill_embeddings, embed_email, email_text
 from app.auth import require_user
@@ -125,8 +126,35 @@ def test_backfill_embeds_only_missing(db):
     assert all(email_text(done) not in texts for texts, _ in embedder.calls)
 
 
-# A failing email is skipped and counted out; backfill carries on with the rest.
-def test_backfill_continues_past_failures(db):
+# Backfill sends many emails (and their attachments) in one request: keys without a payment method
+# get only a few requests a minute, so one request per email would mostly come back 429.
+def test_backfill_batches_emails_into_few_requests(db):
+    emails = [seed_email(db, f"Message number {i}") for i in range(5)]
+    db.add(Attachment(email_id=emails[0].id, filename="a.pdf", extracted_text="Port congestion notice"))
+    db.commit()
+    embedder = FakeEmbedder()
+    assert backfill_embeddings(db, embedder) == 5
+    assert len(embedder.calls) == 1
+    assert len(embedder.calls[0][0]) == 6  # five emails and one attachment
+    for email in emails:
+        db.refresh(email)
+        assert list(email.embedding) == FakeEmbedder.vector(email_text(email))
+
+
+# A batch is capped, so a large backlog becomes several requests rather than one too large for Voyage.
+def test_backfill_splits_large_backlogs(db, monkeypatch):
+    monkeypatch.setattr(indexing, "BACKFILL_BATCH_TEXTS", 2)
+    for i in range(5):
+        seed_email(db, f"Message number {i}")
+    db.commit()
+    embedder = FakeEmbedder()
+    assert backfill_embeddings(db, embedder) == 5
+    assert [len(texts) for texts, _ in embedder.calls] == [2, 2, 1]
+
+
+# A failing batch is skipped and counted out; backfill carries on with the rest.
+def test_backfill_continues_past_failures(db, monkeypatch):
+    monkeypatch.setattr(indexing, "BACKFILL_BATCH_TEXTS", 1)
     seed_email(db, "first")
     seed_email(db, "second")
     db.commit()

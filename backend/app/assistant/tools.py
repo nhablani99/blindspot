@@ -51,8 +51,10 @@ SNIPPET_CHARS = 400
 MIN_QUERY_CHARS = 2
 MAX_QUERY_CHARS = 100
 # Semantic matches must be at least this close (cosine distance, 0 = same meaning). Without a cut-off
-# the nearest emails would always "match", however unrelated.
-SEMANTIC_MAX_DISTANCE = 0.5
+# the nearest emails would always "match", however unrelated. Set from measured voyage-4 distances:
+# true matches came in at 0.44-0.58 ("problem at the port" to a terminal congestion email: 0.581), clearly
+# unrelated mail at 0.73-0.89. Re-measure (tests/test_assistant_search_live.py) if the model changes.
+SEMANTIC_MAX_DISTANCE = 0.62
 RRF_K = 60  # the usual reciprocal rank fusion constant: rank 1 scores 1/61, rank 2 scores 1/62, ...
 AT_RISK = "at_risk"  # list_shipments shorthand for high or medium, the levels the teams are told about
 

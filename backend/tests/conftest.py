@@ -88,7 +88,11 @@ def db(engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture
 def live_voyage_key() -> str:
-    """The real Voyage key from backend/.env; skips the test when there is none (as in CI)."""
+    """The real Voyage key from backend/.env, only when asked for with VOYAGE_LIVE=1: a live run uses real
+    requests, and keys without a payment method get 3 a minute, so it must not run on every pytest.
+    Run it with: VOYAGE_LIVE=1 ./venv/bin/pytest tests/test_assistant_search_live.py"""
+    if os.environ.get("VOYAGE_LIVE") != "1":
+        pytest.skip("live Voyage test: run with VOYAGE_LIVE=1")
     if not _LIVE_VOYAGE_API_KEY:
         pytest.skip("VOYAGE_API_KEY is not set: live Voyage test skipped")
     return _LIVE_VOYAGE_API_KEY
