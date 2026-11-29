@@ -251,11 +251,15 @@ The mock inbox (`app/seed_inbox.py`) includes one email written for the search d
 
 It continues the seeded story (that container was rolled onto MSC Aurora) and never says "port", so
 "problem at the port" can only find it by meaning. With real `voyage-4` vectors it ranks first as a
-semantic-only match (distance 0.646), followed by "delayed at Busan" (0.687) and "rolled to next vessel"
-(0.703); the freight newsletter (0.724) stays out. It is also a real ETA change, so intake turns it into
-a delay notification.
+semantic-only match (distance 0.646), followed by "rolled to next vessel" (0.703); the freight newsletter
+(0.724) stays out. An inbox with other mail can show more matches between them (one with a
+"delayed at Busan" email showed it at 0.687). It is also a real ETA change, so intake turns it into a
+delay notification.
 
-To set it up for your Clerk user (safe to run again: emails already present are skipped):
+To set it up for your Clerk user (safe to run again: emails already present are skipped). The emails
+are about PO-1042, so the user needs a **PO-1042** shipment first, or intake leaves them all unlinked:
+create it through **New order** (for example "PO-1042 to Yantian Cookware Co., Ltd. 2,000 units
+DO-5QT-RED Dutch oven 5qt red. Cargo ready 2026-11-01.").
 
 ```bash
 cd backend
