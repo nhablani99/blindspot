@@ -311,6 +311,28 @@ export function runMemory(token: string | null) {
   return request<MemoryRunResult>("POST", "/api/memory/run", token);
 }
 
+// An escalated task the user has to act on (backend/app/tasks/routes.py NeedsYouOut).
+export type NeedsYouTask = {
+  task_id: number;
+  shipment_id: number;
+  po_number: string;
+  description: string;
+  due_at: string;
+  reason: string | null; // why it was escalated; null when escalated without an alert
+  escalated_at: string | null;
+  link: string; // the shipment page
+};
+
+// The user's escalated tasks, oldest due first.
+export function getNeedsYou(token: string | null) {
+  return request<NeedsYouTask[]>("GET", "/api/tasks/needs-you", token);
+}
+
+// Close one of the user's open tasks by hand (handled outside the app).
+export function markTaskDone(taskId: number, token: string | null) {
+  return request<{ task_id: number; status: "done" }>("POST", `/api/tasks/${taskId}/done`, token);
+}
+
 export type Decision = "accept" | "reject";
 
 // Accept (apply to the shipment) or reject (leave it alone) a pending update.

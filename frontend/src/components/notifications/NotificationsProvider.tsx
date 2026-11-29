@@ -2,7 +2,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { readNotificationStream, type ChannelPost, type MemoryAlert, type NotificationItem } from "@/lib/api";
+import {
+  getNeedsYou,
+  readNotificationStream,
+  type ChannelPost,
+  type MemoryAlert,
+  type NeedsYouTask,
+  type NotificationItem,
+} from "@/lib/api";
 
 // One line of agent activity: a reminder sent, a task that needs the user, or a quiet channel reminded.
 export type Activity = {
@@ -50,6 +57,9 @@ type NotificationsState = {
   onChannelPost: (listener: ChannelListener) => () => void;
   // What the memory agent did while this tab was open, newest first (reminders, escalations, quiet channels).
   activity: Activity[];
+  // Escalated tasks the user has to act on, oldest due first; null until first loaded.
+  needsYou: NeedsYouTask[] | null;
+  dropNeedsYou: (taskId: number) => void; // remove a task right away after marking it done
 };
 
 type ShipmentListener = (shipmentId: number | null) => void;
@@ -79,14 +89,31 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const shipmentListeners = useRef(new Set<ShipmentListener>());
   const channelListeners = useRef(new Set<ChannelListener>());
   const hadSnapshot = useRef(false);
+  const [needsYou, setNeedsYou] = useState<NeedsYouTask[] | null>(null);
+  const needsYouRequest = useRef(0);
+
+  // Reload the Needs you list; a slower, older response never overwrites a newer one, and a failed
+  // reload keeps what is shown.
+  const reloadNeedsYou = useCallback(async () => {
+    const request = ++needsYouRequest.current;
+    try {
+      const list = await getNeedsYou(await getToken());
+      if (request === needsYouRequest.current) setNeedsYou(list);
+    } catch {
+      // The next shipment change or reconnect tries again.
+    }
+  }, [getToken]);
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn) return;
     const controller = new AbortController();
     const { signal } = controller;
     let failures = 0;
-    // Tell every subscribed page about a shipment change.
-    const notify = (shipmentId: number | null) => shipmentListeners.current.forEach((listener) => listener(shipmentId));
+    // Tell every subscribed page about a shipment change; escalations and closed tasks change Needs you too.
+    const notify = (shipmentId: number | null) => {
+      shipmentListeners.current.forEach((listener) => listener(shipmentId));
+      void reloadNeedsYou();
+    };
     // Tell every subscribed page about a channel post.
     const notifyChannel = (post: ChannelPost | null) => channelListeners.current.forEach((listener) => listener(post));
     // Put an activity line on top, once.
@@ -103,6 +130,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
                 failures = 0;
                 setConnected(true);
                 setItems(list);
+                void reloadNeedsYou();
                 // A reconnect: anything accepted while the stream was down was never announced.
                 if (hadSnapshot.current) {
                   notify(null);
@@ -135,10 +163,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     })();
 
     return () => controller.abort();
-  }, [isLoaded, isSignedIn, getToken, generation]);
+  }, [isLoaded, isSignedIn, getToken, generation, reloadNeedsYou]);
 
   const drop = useCallback((id: number) => setItems((list) => list?.filter((n) => n.id !== id) ?? null), []);
   const refresh = useCallback(() => setGeneration((g) => g + 1), []);
+  const dropNeedsYou = useCallback(
+    (taskId: number) => setNeedsYou((list) => list?.filter((t) => t.task_id !== taskId) ?? null),
+    [],
+  );
   const onShipmentChange = useCallback((listener: ShipmentListener) => {
     shipmentListeners.current.add(listener);
     return () => void shipmentListeners.current.delete(listener);
@@ -158,8 +190,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       onShipmentChange,
       onChannelPost,
       activity: isSignedIn ? activity : [],
+      needsYou: isSignedIn ? needsYou : null,
+      dropNeedsYou,
     }),
-    [isSignedIn, items, connected, drop, refresh, onShipmentChange, onChannelPost, activity],
+    [isSignedIn, items, connected, drop, refresh, onShipmentChange, onChannelPost, activity, needsYou, dropNeedsYou],
   );
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;
 }

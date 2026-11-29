@@ -20,6 +20,7 @@ from app.notifications.routes import router as notifications_router
 from app.orders.routes import router as orders_router
 from app.po.routes import router as po_router
 from app.shipments.routes import router as shipments_router
+from app.tasks.routes import router as tasks_router
 from app.updates.routes import router as updates_router
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ app.include_router(notifications_router)
 app.include_router(updates_router)
 app.include_router(emails_router)
 app.include_router(shipments_router)
+app.include_router(tasks_router)
 app.include_router(comms_router)
 app.include_router(memory_router)
 app.include_router(assistant_router)

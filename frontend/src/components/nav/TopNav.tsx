@@ -38,7 +38,7 @@ function NavItem({ href, number, current, children, badge = 0, className = "inli
         {badge > 0 && (
           <span className="ml-1.5 font-mono text-[12px] text-sodium-ink tabular-nums">
             {badge}
-            <span className="sr-only"> pending</span>
+            <span className="sr-only"> need attention</span>
           </span>
         )}
       </span>
@@ -46,9 +46,10 @@ function NavItem({ href, number, current, children, badge = 0, className = "inli
   );
 }
 
-// Pending reviews for the badge, from the live notification stream.
+// Pending reviews plus escalated tasks for the badge, so anything that needs the user shows on every page.
 function useNotificationCount(): number {
-  return useNotifications().items?.length ?? 0;
+  const { items, needsYou } = useNotifications();
+  return (items?.length ?? 0) + (needsYou?.length ?? 0);
 }
 
 // The most recent order, so "Orders" reopens where the user left off; a new order when there are none.
