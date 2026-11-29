@@ -36,3 +36,13 @@ def test_seed_is_idempotent(db):
     seed_inbox(db, "user_a")
     assert seed_inbox(db, "user_a") == 0
     assert len(db.exec(select(Email)).all()) == len(SEED_EMAILS)
+
+
+# The search demo email: terminal congestion delays the rolled container's berth. It never says "port",
+# so "problem at the port" can only find it by meaning.
+def test_seed_includes_the_terminal_congestion_email(db):
+    seed_inbox(db, "user_a")
+    [congestion] = [e for e in db.exec(select(Email)).all() if "congestion" in e.subject.lower()]
+    assert "MSKU7731026" in congestion.body and "PO-1042" in congestion.body
+    words = {w.strip(".,:;()").lower() for w in f"{congestion.subject} {congestion.body}".split()}
+    assert "port" not in words
