@@ -175,7 +175,13 @@ export function SearchDebugScreen() {
               </Stage>
               <Stage
                 title="Meaning"
-                note={data.semantic_status === "used" ? `voyage-4 · HNSW · distance ≤ ${data.semantic_cutoff}` : `semantic search ${data.semantic_status}`}
+                note={
+                  data.semantic_status !== "used"
+                    ? `semantic search ${data.semantic_status}`
+                    : data.semantic_threshold === null
+                      ? `voyage-4 · HNSW · nothing within ${data.semantic_ceiling}`
+                      : `voyage-4 · HNSW · within ${data.semantic_margin} of closest (≤ ${data.semantic_threshold.toFixed(2)})`
+                }
                 empty={data.semantic_status === "used" ? "Nothing close enough in meaning" : "Skipped"}
               >
                 {data.semantic.map((h) => (

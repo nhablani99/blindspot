@@ -619,7 +619,9 @@ export type SearchDebug = {
   query: string;
   semantic_status: "used" | "unavailable" | "not configured";
   rerank_status: "off" | "used" | "unavailable";
-  semantic_cutoff: number;
+  semantic_margin: number; // a match must be within this of the closest one...
+  semantic_ceiling: number; // ...and never past this
+  semantic_threshold: number | null; // the limit this query used; null when nothing was near
   rrf_k: number;
   candidates: number;
   keyword: DebugKeywordHit[];

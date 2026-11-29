@@ -47,6 +47,20 @@ SEED_EMAILS: list[SeedEmail] = [
         ),
         received_at=datetime(2026, 11, 2, 9, 30, tzinfo=UTC),
     ),
+    # The search demo: says "terminal congestion" and "berth", never "port", so "problem at the port"
+    # finds it only by meaning. It is also a real ETA change for the rolled container.
+    SeedEmail(
+        key="congestion",
+        from_address="ops@harbor-forwarding.example",
+        subject="LBCT congestion: MSC Aurora berth delayed (MSKU7731026)",
+        body=(
+            "Hi,\n\nHeavy congestion at the Long Beach container terminal: vessels are waiting up to 4 days "
+            "for a berth. MSC Aurora, carrying container MSKU7731026 (PO-1042), is now expected to berth on "
+            "Nov 28 instead of Nov 24. Discharge and truck pickup move with it.\n\nWe will confirm the berth "
+            "window once the terminal publishes it.\n\nRegards,\nHarbor Forwarding"
+        ),
+        received_at=datetime(2026, 11, 22, 14, 10, tzinfo=UTC),
+    ),
     SeedEmail(
         key="invoice",
         from_address="sales@yantian-cookware.example",

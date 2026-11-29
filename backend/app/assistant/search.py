@@ -4,7 +4,8 @@
               for identifier-like terms (container, PO, booking numbers) that full-text search only
               matches whole: "7734512" still finds MSKU7734512
     semantic  the query embedded by Voyage (input_type="query"), nearest chunks by cosine distance through
-              the HNSW index; matches past SEMANTIC_MAX_DISTANCE are dropped, however few remain
+              the HNSW index, kept when within SEMANTIC_MARGIN of the closest one and never past
+              SEMANTIC_MAX_DISTANCE
     merged    each list collapsed to one hit per email (its best chunk), then reciprocal rank fusion:
               score = sum over lists of 1 / (RRF_K + rank), so an email found both ways comes first
     reranked  optional (RERANK_ENABLED): Voyage's reranker reorders the merged candidates
@@ -28,8 +29,13 @@ from app.models import EmailChunk
 CANDIDATES = 20  # per list, and how many merged emails go to the reranker
 RESULTS = 5
 RRF_K = 60  # the usual reciprocal rank fusion constant
-# Cosine distance cut-off for semantic matches, from measured voyage-4 distances (see TESTING.md).
-SEMANTIC_MAX_DISTANCE = 0.62
+# Which semantic matches count. Distances depend on the question: a sharp one ("when is the cargo
+# ready?") finds its email at ~0.45 with unrelated mail from ~0.58, while a vague one ("problem at the
+# port") finds its best answer only at ~0.69. So a match must be within SEMANTIC_MARGIN of the closest
+# match for this query, and never past the SEMANTIC_MAX_DISTANCE ceiling (unrelated mail: 0.72 and up).
+# Measured with voyage-4 over 8 questions on real forwarder mail; see TESTING.md before changing.
+SEMANTIC_MARGIN = 0.08
+SEMANTIC_MAX_DISTANCE = 0.72
 MIN_QUERY_CHARS = 2
 MAX_QUERY_CHARS = 100
 MATCHING_TEXT_CHARS = 800
@@ -72,6 +78,7 @@ class SearchStages:
     semantic_status: str  # "used", "unavailable" (Voyage failed) or "not configured" (no key)
     keyword: list[Hit] = field(default_factory=list)
     semantic: list[Hit] = field(default_factory=list)
+    semantic_threshold: Optional[float] = None  # the distance limit this query used; None without hits
     merged: list[Merged] = field(default_factory=list)
     rerank_status: str = "off"  # "off", "used" or "unavailable"
     reranked: Optional[list[Merged]] = None
@@ -139,8 +146,9 @@ def keyword_hits(session: Session, user_id: str, query: str) -> list[Hit]:
     return _best_per_email(hits)
 
 
-# The user's chunks nearest the query vector within the cut-off, nearest first.
-def semantic_hits(session: Session, user_id: str, vector: list[float]) -> list[Hit]:
+# The user's chunks nearest the query vector within the cut-off, nearest first, and the cut-off used:
+# the closest distance plus SEMANTIC_MARGIN, capped at SEMANTIC_MAX_DISTANCE (None when nothing is near).
+def semantic_hits(session: Session, user_id: str, vector: list[float]) -> tuple[list[Hit], Optional[float]]:
     # Keep scanning the HNSW graph past other users' rows until there are enough of this user's.
     session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
     distance = EmailChunk.embedding.cosine_distance(vector)
@@ -152,7 +160,10 @@ def semantic_hits(session: Session, user_id: str, vector: list[float]) -> list[H
     ).all()
     # relaxed_order may return near-ties slightly out of order; the cut-off applies after the index search.
     ranked = sorted(((chunk, float(d)) for chunk, d in rows), key=lambda r: (r[1], r[0].id))
-    return _best_per_email([_hit(chunk, d) for chunk, d in ranked if d <= SEMANTIC_MAX_DISTANCE])
+    if not ranked or ranked[0][1] > SEMANTIC_MAX_DISTANCE:
+        return [], None
+    threshold = min(ranked[0][1] + SEMANTIC_MARGIN, SEMANTIC_MAX_DISTANCE)
+    return _best_per_email([_hit(chunk, d) for chunk, d in ranked if d <= threshold]), threshold
 
 
 # Reciprocal rank fusion of the two lists, one entry per email, best first.
@@ -187,7 +198,7 @@ def run_search(
     if embedder is not None:
         try:
             [vector] = embedder([query], input_type="query")
-            stages.semantic = semantic_hits(session, user_id, vector)
+            stages.semantic, stages.semantic_threshold = semantic_hits(session, user_id, vector)
             stages.semantic_status = "used"
         except EmbeddingError:
             stages.semantic_status = "unavailable"

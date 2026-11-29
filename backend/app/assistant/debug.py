@@ -89,7 +89,9 @@ def search_debug(
         "query": query,
         "semantic_status": stages.semantic_status,
         "rerank_status": stages.rerank_status,
-        "semantic_cutoff": search.SEMANTIC_MAX_DISTANCE,
+        "semantic_margin": search.SEMANTIC_MARGIN,
+        "semantic_ceiling": search.SEMANTIC_MAX_DISTANCE,
+        "semantic_threshold": stages.semantic_threshold,  # the limit this query used: closest + margin, capped
         "rrf_k": search.RRF_K,
         "candidates": search.CANDIDATES,
         "keyword": [{"rank": i, **about(h), "score": h.score} for i, h in enumerate(stages.keyword, start=1)],
