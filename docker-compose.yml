@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:17
+    image: pgvector/pgvector:pg17-trixie # Postgres 17 + pgvector, on trixie like postgres:17 so the glibc collation matches existing data
     environment:
       POSTGRES_USER: inbound
       POSTGRES_PASSWORD: inbound

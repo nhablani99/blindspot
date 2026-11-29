@@ -12,7 +12,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlmodel import select
 
 from app.assistant import routes
-from app.assistant.routes import get_chat_model, get_reply_audio_cache, get_tool_session_factory, get_transcriber
+from app.assistant.routes import get_chat_model, get_query_embedder, get_reply_audio_cache, get_tool_session_factory, get_transcriber
 from app.assistant.stt import ElevenLabsTranscriber, TranscriptionError
 from app.auth import require_user
 from app.checkpoint import get_checkpointer
@@ -22,6 +22,8 @@ from app.main import app
 from app.models import AssistantConversation, RiskLevel
 from app.updates.routes import SpeechCache, get_speaker
 from tests.test_assistant_graph import AT_RISK_REPLY, ScriptedModel, scripted
+from tests.test_assistant_indexing import FakeEmbedder
+from tests.test_assistant_search import embedded_email
 from tests.test_assistant_tools import shipment_for
 from tests.test_comms_service import add_assessment
 
@@ -59,6 +61,7 @@ def api(db):
     app.dependency_overrides[get_transcriber] = lambda: a.transcriber
     app.dependency_overrides[get_speaker] = lambda: speaker
     app.dependency_overrides[get_reply_audio_cache] = lambda: cache
+    app.dependency_overrides[get_query_embedder] = lambda: FakeEmbedder()
     yield a
     app.dependency_overrides.clear()
 
@@ -173,6 +176,18 @@ def test_endless_tool_calls_are_stopped(api):
     api.model = Looping(responses=[AIMessage(content="never")], seen=[])
     found = ask(api.client(), "loop")
     assert found[-1] == ("error", {"message": "That question needed too many lookups. Try asking something narrower."})
+
+
+# The chat route gives the tools its embedder, so a question in other words finds the email.
+def test_chat_searches_email_by_meaning(api, db):
+    embedded_email(db, "Heavy terminal congestion at Long Beach", subject="Delay notice")
+    api.model = scripted("search_emails", {"query": "problem at the port"}, "Yes: terminal congestion at Long Beach.")
+    found = ask(api.client(), "Was there a problem at the port?")
+    assert ("tool", {"name": "search_emails"}) in found
+    conversation_id = found[0][1]["id"]
+    tool_result = api.model.seen[1][-1].text
+    assert "Delay notice" in tool_result and '"match": "semantic"' in tool_result
+    assert conversation_id
 
 
 # ---------- Mic ----------

@@ -1,6 +1,8 @@
 """The intake agent as a LangGraph graph that pauses for the user's review.
 
 intake          reads the email and its PDFs, asks Claude for an ExtractedUpdate, drops invented IDs
+embed           stores the email's and attachments' vectors for the assistant's semantic search; a
+                Voyage failure (or no key) leaves them empty for a later backfill, never failing intake
 link_ids        matches the IDs to one of the inbox owner's shipments with plain code
 save_update     on a match, stores a pending update for review
 notify_user     pauses the thread with interrupt() until the user accepts or rejects
@@ -29,6 +31,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlmodel import Session, select
 
+from app.assistant.embeddings import Embedder
+from app.assistant.indexing import embed_email
 from app.comms.draft import CommsDrafter, PlainCommsDrafter
 from app.comms.routing import should_notify
 from app.comms.service import discard_pending_drafts, draft_department_messages
@@ -115,6 +119,7 @@ def build_intake_graph(
     explainer: ImpactExplainer = PlainImpactExplainer(),
     today: Callable[[], date] = utc_today,
     drafter: CommsDrafter = PlainCommsDrafter(),
+    embedder: Optional[Embedder] = None,
 ):
     # Read the email and its PDFs, extract an update, and drop IDs the text does not contain.
     def intake(state: IntakeState) -> IntakeState:
@@ -128,6 +133,13 @@ def build_intake_graph(
         text = _email_text(email, attachments)
         # Dates in an email ("ETA Nov 24") mean relative to when it was sent, not when it is processed.
         return {"update": drop_unsupported_ids(extractor(text, email.received_at.date()), text)}
+
+    # Store the email's vectors for semantic search, when an embedder is configured. Nothing here can
+    # fail the email: embed_email swallows Voyage errors and leaves the vectors empty.
+    def embed(state: IntakeState) -> IntakeState:
+        if embedder is not None:
+            embed_email(session, state["email_id"], embedder)
+        return {}
 
     # Match the update's IDs to one of the owner's shipments; record the link, or mark it looked at.
     def link_ids(state: IntakeState) -> IntakeState:
@@ -214,6 +226,7 @@ def build_intake_graph(
 
     graph = StateGraph(IntakeState)
     graph.add_node("intake", intake)
+    graph.add_node("embed", embed)
     graph.add_node("link_ids", link_ids)
     graph.add_node("save_update", save_update)
     graph.add_node("notify_user", notify_user)
@@ -222,7 +235,8 @@ def build_intake_graph(
     graph.add_node("comms_draft", comms_draft)
     graph.add_node("comms_review", comms_review)
     graph.add_edge(START, "intake")
-    graph.add_edge("intake", "link_ids")
+    graph.add_edge("intake", "embed")
+    graph.add_edge("embed", "link_ids")
     graph.add_conditional_edges("link_ids", lambda s: "save_update" if s.get("link") else END, ["save_update", END])
     graph.add_edge("save_update", "notify_user")
     graph.add_edge("notify_user", "apply_decision")
@@ -248,8 +262,9 @@ def run_intake(
     extractor: UpdateExtractor,
     pdf_reader: PdfReader,
     checkpointer: BaseCheckpointSaver,
+    embedder: Optional[Embedder] = None,
 ) -> IntakeRunResult:
-    graph = build_intake_graph(session, checkpointer, extractor, pdf_reader)
+    graph = build_intake_graph(session, checkpointer, extractor, pdf_reader, embedder=embedder)
     attempted: list[int] = []
     linked = unlinked = failed = 0
     while True:

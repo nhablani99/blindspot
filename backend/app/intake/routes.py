@@ -2,12 +2,15 @@
 
 import logging
 from functools import lru_cache
+from typing import Optional
 
 import anthropic
 from fastapi import APIRouter, Depends, HTTPException, status
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlmodel import Session
 
+from app.assistant.embeddings import Embedder
+from app.assistant.indexing import configured_embedder
 from app.auth import require_user
 from app.checkpoint import get_checkpointer
 from app.config import settings
@@ -46,6 +49,11 @@ def get_pdf_reader() -> PdfReader:
     return ClaudePdfReader(_client(_api_key()))
 
 
+# Voyage embeddings for semantic email search, or None without a key; overridden in tests.
+def get_embedder() -> Optional[Embedder]:
+    return configured_embedder()
+
+
 # Process every unprocessed email in the user's inbox and report what happened.
 @router.post("/run", response_model=IntakeRunResult)
 def run(
@@ -54,7 +62,8 @@ def run(
     extractor: UpdateExtractor = Depends(get_update_extractor),
     pdf_reader: PdfReader = Depends(get_pdf_reader),
     checkpointer: BaseCheckpointSaver = Depends(get_checkpointer),
+    embedder: Optional[Embedder] = Depends(get_embedder),
 ) -> IntakeRunResult:
-    result = run_intake(session, user_id, extractor=extractor, pdf_reader=pdf_reader, checkpointer=checkpointer)
+    result = run_intake(session, user_id, extractor=extractor, pdf_reader=pdf_reader, checkpointer=checkpointer, embedder=embedder)
     logger.info("intake_run user_id=%s %s", user_id, result.model_dump())
     return result

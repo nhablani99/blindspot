@@ -18,6 +18,12 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(BACKEND_DIR / ".env")
 
+# Tests never call Voyage by accident: the app under test sees no key, so it builds no embedder and
+# search is keyword-only unless a test injects a fake. The real key is kept only for the opt-in live
+# test (the live_voyage_key fixture), which skips itself without one.
+_LIVE_VOYAGE_API_KEY = os.environ.get("VOYAGE_API_KEY", "").strip().strip("\"'") or None  # .env may quote it
+os.environ["VOYAGE_API_KEY"] = ""
+
 
 # ---------- Database fixtures (only used by tests that request `db`) ----------
 
@@ -78,3 +84,15 @@ def db(engine: Engine) -> Iterator[Session]:
         session.close()
         outer.rollback()
         connection.close()
+
+
+@pytest.fixture
+def live_voyage_key() -> str:
+    """The real Voyage key from backend/.env, only when asked for with VOYAGE_LIVE=1: a live run uses real
+    requests, and keys without a payment method get 3 a minute, so it must not run on every pytest.
+    Run it with: VOYAGE_LIVE=1 ./venv/bin/pytest tests/test_assistant_search_live.py"""
+    if os.environ.get("VOYAGE_LIVE") != "1":
+        pytest.skip("live Voyage test: run with VOYAGE_LIVE=1")
+    if not _LIVE_VOYAGE_API_KEY:
+        pytest.skip("VOYAGE_API_KEY is not set: live Voyage test skipped")
+    return _LIVE_VOYAGE_API_KEY

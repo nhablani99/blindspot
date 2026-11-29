@@ -17,8 +17,12 @@ from typing import Optional
 
 from sqlalchemy import CheckConstraint, Column, DateTime, Index, LargeBinary, UniqueConstraint
 from sqlalchemy import Enum as SAEnum
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
+
+# Size of the text embeddings used by the assistant's email search (Voyage AI, app/assistant/embeddings.py).
+EMBEDDING_DIMENSIONS = 1024
 
 
 # Current time in UTC, timezone-aware; the default for every timestamp column.
@@ -208,6 +212,8 @@ class Email(SQLModel, table=True):
     link_method: Optional[str] = None  # "exact", "fuzzy", "manual"
     link_confidence: Optional[float] = None
     processed: bool = False
+    # Subject and body as a vector, for semantic search; None until embedded (or if embedding failed).
+    embedding: Optional[list[float]] = Field(default=None, sa_column=Column(Vector(EMBEDDING_DIMENSIONS), nullable=True))
 
 
 class Attachment(SQLModel, table=True):
@@ -219,6 +225,8 @@ class Attachment(SQLModel, table=True):
     content: Optional[bytes] = Field(default=None, sa_type=LargeBinary)
     extracted_text: Optional[str] = None
     extraction_method: Optional[str] = None  # "pdfplumber" or "claude"
+    # The extracted text as a vector, for semantic search; None until embedded.
+    embedding: Optional[list[float]] = Field(default=None, sa_column=Column(Vector(EMBEDDING_DIMENSIONS), nullable=True))
 
 
 # ---------- Review flow ----------
