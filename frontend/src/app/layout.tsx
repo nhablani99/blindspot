@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import { Suspense } from "react";
 import { ClerkProvider } from "@clerk/nextjs";
 import { NotificationsProvider } from "@/components/notifications/NotificationsProvider";
 import "./globals.css";
@@ -31,9 +32,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${plexSans.variable} ${plexMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <ClerkProvider>
-          <NotificationsProvider>{children}</NotificationsProvider>
-        </ClerkProvider>
+        {/* Clerk reads the request (cookies, headers); with cacheComponents that must sit behind Suspense. */}
+        <Suspense>
+          <ClerkProvider>
+            <NotificationsProvider>{children}</NotificationsProvider>
+          </ClerkProvider>
+        </Suspense>
       </body>
     </html>
   );
