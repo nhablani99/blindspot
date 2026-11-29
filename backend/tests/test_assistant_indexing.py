@@ -1,6 +1,7 @@
 """Embedding emails and their attachments for semantic search: at intake, and by backfill (Voyage faked)."""
 
 import math
+import zlib
 
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
@@ -26,7 +27,9 @@ CONCEPTS = {
     "invoice": ("invoice", "payment", "price"),
     "vessel": ("vessel", "ship", "rolled", "sailing"),
 }
-MISC_AXIS = len(CONCEPTS)  # texts about none of the concepts
+# Texts about none of the concepts get an axis of their own, chosen by hashing their words, so two
+# unrelated texts are far apart (a single shared "misc" axis would make them look identical).
+MISC_AXES = range(len(CONCEPTS), 512)
 
 
 class FakeEmbedder:
@@ -36,7 +39,7 @@ class FakeEmbedder:
         self.calls: list[tuple[list[str], str]] = []
         self.error = error
 
-    # One vector per text: how often each concept's words appear, normalized; no concept → the misc axis.
+    # One vector per text: how often each concept's words appear, normalized; no concept → a hashed axis.
     def __call__(self, texts: list[str], *, input_type: str) -> list[list[float]]:
         self.calls.append((list(texts), input_type))
         if self.error:
@@ -51,7 +54,7 @@ class FakeEmbedder:
         for axis, synonyms in enumerate(CONCEPTS.values()):
             v[axis] = float(sum(w in synonyms for w in words))
         if not any(v):
-            v[MISC_AXIS] = 1.0
+            v[MISC_AXES[zlib.crc32(" ".join(sorted(set(words))).encode()) % len(MISC_AXES)]] = 1.0
         norm = math.sqrt(sum(x * x for x in v))
         return [x / norm for x in v]
 

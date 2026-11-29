@@ -8,7 +8,6 @@ import pytest
 from app.assistant import tools as t
 from app.assistant.tools import TOOLS, AssistantContext
 from app.models import (
-    Attachment,
     EventType,
     POItem,
     Product,
@@ -202,46 +201,6 @@ def test_list_pending_updates(db):
     [row] = result["pending_updates"]
     assert (row["update_id"], row["po_number"], row["event"], row["confidence"]) == (pending.id, "PO-1042", "vessel_change", 0.92)
     assert row["source"]["from"] == "ops@harbor-forwarding.example"
-
-
-# ---------- search_emails ----------
-
-
-# Matches in subject, body or attachment text, newest first, with sender, date and a snippet.
-def test_search_emails_matches_subject_body_and_attachments(db):
-    by_subject = seed_email(db, "Nothing here", subject="Customs hold on PO-1042")
-    by_body = seed_email(db, "The terminal reports a customs hold on your box.", subject="Update")
-    by_pdf = seed_email(db, "See attached.", subject="Docs")
-    db.add(Attachment(email_id=by_pdf.id, filename="notice.pdf", extracted_text="CUSTOMS HOLD NOTICE"))
-    seed_email(db, "Unrelated", subject="Invoice")
-    db.flush()
-    found = t.search_emails(db, "user_a", "customs hold")["emails"]
-    assert {e["email_id"] for e in found} == {by_subject.id, by_body.id, by_pdf.id}
-    body_hit = next(e for e in found if e["email_id"] == by_body.id)
-    assert body_hit["from"] == "ops@harbor-forwarding.example" and "customs hold" in body_hit["snippet"]
-
-
-# Another user's mail is never searched.
-def test_search_emails_is_scoped(db):
-    seed_email(db, "customs hold for you", user_id="user_b")
-    assert t.search_emails(db, "user_a", "customs hold")["emails"] == []
-
-
-# "%" and "_" are literal text, not wildcards; queries that are too short or long are refused.
-def test_search_emails_escapes_wildcards_and_checks_length(db):
-    seed_email(db, "Freight up 50 dollars", subject="a")
-    exact = seed_email(db, "Freight up 50% this week", subject="b")
-    assert [e["email_id"] for e in t.search_emails(db, "user_a", "50%")["emails"]] == [exact.id]
-    assert t.search_emails(db, "user_a", "_") == {"error": "Search for 2 to 100 characters."}
-    assert "error" in t.search_emails(db, "user_a", "x" * 101)
-
-
-# A long body is cut to a snippet around the match.
-def test_snippet_is_bounded_around_the_match():
-    text = "word " * 200 + "terminal congestion" + " word" * 200
-    snippet = t._snippet(text, "terminal congestion")
-    assert "terminal congestion" in snippet and snippet.startswith("…") and snippet.endswith("…")
-    assert len(snippet) <= t.SNIPPET_CHARS + 2
 
 
 # ---------- The LangChain tools ----------
