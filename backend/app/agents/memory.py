@@ -406,6 +406,11 @@ def alerts_after(session: Session, user_id: str, *, after_id: int) -> list[Alert
     return list(session.exec(select(Alert).where(Alert.user_id == user_id, Alert.id > after_id).order_by(Alert.id)))
 
 
-# The newest alert id overall; a stream announces only alerts after it.
-def latest_alert_id(session: Session) -> int:
-    return session.exec(select(func.max(Alert.id))).one() or 0
+# Where a stream's alerts start: just below this user's `keep`-th newest alert, or 0 if they have fewer.
+# Replaying recent alerts on every connect means an escalation written while no page was open (or
+# between a stream ending and the page reconnecting) still reaches the user; the page drops repeats by id.
+def recent_alerts_floor(session: Session, user_id: str, *, keep: int = 20) -> int:
+    ids = session.exec(
+        select(Alert.id).where(Alert.user_id == user_id).order_by(Alert.id.desc()).limit(keep)
+    ).all()
+    return ids[-1] - 1 if len(ids) == keep else 0

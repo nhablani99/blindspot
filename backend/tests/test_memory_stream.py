@@ -5,7 +5,7 @@ import json
 import anyio
 from pydantic import BaseModel
 
-from app.agents.memory import alerts_after, latest_alert_id
+from app.agents.memory import alerts_after, recent_alerts_floor
 from app.agents.routes import alert_out
 from app.models import Alert, AlertKind
 from app.notifications.stream import notification_events
@@ -61,13 +61,14 @@ def test_alerts_and_reminders_are_pushed_once():
     assert json.loads(events[0]["data"]) == {"id": 1, "text": "Sent a reminder"}
 
 
-# The stream's alert source: a user's own alerts after the id seen at connect, with a link to the shipment.
-def test_alert_source_is_private_and_starts_at_connect(db):
+# The stream's alert source: a user's own recent alerts, including ones written while no page was open,
+# with a link to the shipment.
+def test_alert_source_replays_recent_alerts_and_is_private(db):
     _, shipment = seed_update(db)
     _, other = seed_update(db, user_id="user_b", po_number="PO-9")
-    db.add(Alert(user_id="user_a", kind=AlertKind.escalated, shipment_id=shipment.id, text="old"))
+    db.add(Alert(user_id="user_a", kind=AlertKind.escalated, shipment_id=shipment.id, text="Needs you"))
     db.flush()
-    after = latest_alert_id(db)
+    after = recent_alerts_floor(db, "user_a")
     db.add_all(
         [
             Alert(user_id="user_a", kind=AlertKind.reminder_sent, shipment_id=shipment.id, text="Sent a reminder"),
@@ -75,6 +76,24 @@ def test_alert_source_is_private_and_starts_at_connect(db):
         ]
     )
     db.flush()
-    [alert] = alerts_after(db, "user_a", after_id=after)
-    out = alert_out(alert)
+    alerts = alerts_after(db, "user_a", after_id=after)
+    assert [a.text for a in alerts] == ["Needs you", "Sent a reminder"]
+    out = alert_out(alerts[1])
     assert (out.text, out.kind, out.link) == ("Sent a reminder", AlertKind.reminder_sent, f"/dashboard/shipments/{shipment.id}")
+
+
+# A reconnecting page gets at most the user's newest 20 alerts, oldest first; other users' alerts do not count.
+def test_alert_replay_is_capped_at_the_newest_20(db):
+    _, shipment = seed_update(db)
+    _, other = seed_update(db, user_id="user_b", po_number="PO-9")
+    for i in range(25):
+        db.add(Alert(user_id="user_a", kind=AlertKind.reminder_sent, shipment_id=shipment.id, text=f"a{i}"))
+        db.add(Alert(user_id="user_b", kind=AlertKind.reminder_sent, shipment_id=other.id, text=f"b{i}"))
+    db.flush()
+    alerts = alerts_after(db, "user_a", after_id=recent_alerts_floor(db, "user_a"))
+    assert [a.text for a in alerts] == [f"a{i}" for i in range(5, 25)]
+
+
+# A user with no alerts replays from the start.
+def test_alert_replay_floor_without_alerts_is_zero(db):
+    assert recent_alerts_floor(db, "nobody") == 0

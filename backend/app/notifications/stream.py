@@ -9,7 +9,8 @@
     channel_post_acked  the same post once someone said "Got it" (or a post first seen already
                   acknowledged). Both carry the whole post, so a page simply upserts it by id.
     memory_alert  something the memory agent did or needs (a reminder sent, a task escalated); id is
-                  the alert id. Each alert is sent once per stream.
+                  the alert id. Each alert is sent once per stream; a new stream first replays the
+                  user's 20 most recent, so the page drops ones it already has by id.
     channel_post_reminder  a post nobody acknowledged within 4 hours, reminded by the memory agent;
                   carries the whole post. Sent once per post per stream.
 

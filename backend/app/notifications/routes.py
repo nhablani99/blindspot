@@ -22,7 +22,7 @@ from sqlmodel import Session, select
 from sse_starlette import EventSourceResponse
 
 from app.auth import require_user
-from app.agents.memory import alerts_after, latest_alert_id
+from app.agents.memory import alerts_after, recent_alerts_floor
 from app.agents.routes import AlertOut, alert_out
 from app.comms.routes import ChannelPostOut, latest_post_id, stream_posts, stream_reminded_posts
 from app.db import engine, get_session
@@ -175,9 +175,10 @@ async def stream(
         return await anyio.to_thread.run_sync(read_versions)
 
     # Where this stream's channel events start: posts after the newest one now, acks from now on.
+    # Alerts instead replay the user's recent ones, so none written while the page was closed is lost.
     with session_factory() as session:
         after_id = latest_post_id(session)
-        after_alert_id = latest_alert_id(session)
+        after_alert_id = recent_alerts_floor(session, user_id)
     opened_at = datetime.now(UTC)
 
     # Team channel posts that are new or newly acknowledged during this stream, in a worker thread.
@@ -189,7 +190,7 @@ async def stream(
     async def fetch_posts() -> list[ChannelPostOut]:
         return await anyio.to_thread.run_sync(read_posts)
 
-    # The memory agent's alerts for this user written during this stream, in a worker thread.
+    # The memory agent's recent alerts for this user (the last 20 at connect, then new ones), in a worker thread.
     def read_alerts() -> list[AlertOut]:
         with session_factory() as session:
             return [alert_out(a) for a in alerts_after(session, user_id, after_id=after_alert_id)]
