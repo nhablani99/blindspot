@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # and keys without a payment method get 3 requests a minute in total.
     rerank_enabled: bool = False
     voyage_rerank_model: str = "rerank-3"  # Voyage's current most accurate reranker
+    # GET /api/search/debug and the /search-debug page: every stage of email search, for demos. Off by
+    # default (and on Railway): it exposes scores and internals.
+    search_debug_enabled: bool = False
 
     # Automatic reminders (app/agents/). Without a key, reminders are not sent (and not logged as sent).
     resend_api_key: str | None = None

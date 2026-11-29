@@ -594,3 +594,42 @@ export async function speakReply(conversationId: number, messageId: string, toke
   if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
   return res.blob();
 }
+
+// ---------- Search debug (backend/app/assistant/debug.py) ----------
+
+type DebugHitBase = {
+  rank: number;
+  email_id: number;
+  subject: string;
+  from: string;
+  date: string;
+  attachment: string | null;
+  text: string;
+};
+export type DebugKeywordHit = DebugHitBase & { score: number };
+export type DebugSemanticHit = DebugHitBase & { distance: number };
+export type DebugMergedHit = DebugHitBase & {
+  match: "keyword" | "semantic" | "both";
+  rrf: number;
+  keyword_rank: number | null;
+  semantic_rank: number | null;
+  rerank_score: number | null;
+};
+export type SearchDebug = {
+  query: string;
+  semantic_status: "used" | "unavailable" | "not configured";
+  rerank_status: "off" | "used" | "unavailable";
+  semantic_cutoff: number;
+  rrf_k: number;
+  candidates: number;
+  keyword: DebugKeywordHit[];
+  semantic: DebugSemanticHit[];
+  merged: DebugMergedHit[];
+  reranked: DebugMergedHit[] | null;
+  results: DebugMergedHit[];
+};
+
+// Every stage of the email search for one query (404 when SEARCH_DEBUG_ENABLED is off on the server).
+export function getSearchDebug(q: string, token: string | null) {
+  return request<SearchDebug>("GET", `/api/search/debug?q=${encodeURIComponent(q)}`, token);
+}
