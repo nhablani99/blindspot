@@ -8,7 +8,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.assistant import indexing
 from app.assistant.embeddings import EmbeddingError
-from app.assistant.indexing import backfill, embed_email, email_text, index_email
+from app.assistant.indexing import backfill, index_email
 from app.auth import require_user
 from app.checkpoint import checkpoint_serde, get_checkpointer
 from app.db import get_session
@@ -64,50 +64,6 @@ def test_tests_never_reach_voyage():
     from app.assistant.indexing import configured_embedder
 
     assert configured_embedder() is None
-
-
-# ---------- embed_email (the per-email vector columns; removed once search reads chunks) ----------
-
-
-# The email (subject and body) and each attachment with text get a document vector, in one call.
-def test_embeds_email_and_attachments_in_one_call(db):
-    email = seed_email(db, "Berth delayed by terminal congestion.", subject="Port update")
-    with_text = Attachment(email_id=email.id, filename="notice.pdf", extracted_text="Customs inspection notice")
-    no_text = Attachment(email_id=email.id, filename="photo.jpg")
-    db.add_all([with_text, no_text])
-    db.flush()
-    embedder = FakeEmbedder()
-
-    assert embed_email(db, email.id, embedder) is True
-
-    [(texts, input_type)] = embedder.calls
-    assert input_type == "document"
-    assert texts == [email_text(email), "Customs inspection notice"]
-    assert list(email.embedding) == FakeEmbedder.vector(email_text(email))
-    assert list(with_text.embedding) == FakeEmbedder.vector("Customs inspection notice")
-    assert no_text.embedding is None
-
-
-# The email's text for embedding carries its subject and body.
-def test_email_text_has_subject_and_body(db):
-    email = seed_email(db, "Body words", subject="Subject words")
-    assert email_text(email) == "Subject words\n\nBody words"
-
-
-# Voyage failing leaves the vectors empty and never raises: intake must not stop over search.
-def test_embedding_failure_leaves_vectors_empty(db):
-    email = seed_email(db, "Terminal congestion")
-    assert embed_email(db, email.id, FakeEmbedder(error=EmbeddingError("Voyage returned 500"))) is False
-    assert email.embedding is None
-
-
-# An email that already has a vector is not sent to Voyage again.
-def test_already_embedded_email_is_skipped(db):
-    email = seed_email(db, "Terminal congestion")
-    embedder = FakeEmbedder()
-    embed_email(db, email.id, embedder)
-    assert embed_email(db, email.id, embedder) is True
-    assert len(embedder.calls) == 1
 
 
 # The email's chunks, in order (body chunks first, then each attachment's).

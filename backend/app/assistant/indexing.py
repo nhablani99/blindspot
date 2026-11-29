@@ -29,44 +29,6 @@ BACKFILL_BATCH_TEXTS = 100
 BACKFILL_BATCH_CHARS = 400_000
 
 
-# The email as one document: its subject, then its body.
-def email_text(email: Email) -> str:
-    return f"{email.subject}\n\n{email.body}"
-
-
-# The rows to embed for one email, in order: the email itself, then each attachment with text.
-def _documents(session: Session, email: Email) -> list[tuple[Email | Attachment, str]]:
-    attachments = session.exec(select(Attachment).where(Attachment.email_id == email.id).order_by(Attachment.id))
-    return [(email, email_text(email))] + [(a, a.extracted_text) for a in attachments if a.extracted_text and a.extracted_text.strip()]
-
-
-# Embed the documents in one call and stage their vectors; False (vectors left empty) when Voyage fails.
-def _embed(session: Session, documents: list[tuple[Email | Attachment, str]], embedder: Embedder) -> bool:
-    try:
-        vectors = embedder([text for _, text in documents], input_type="document")
-    except EmbeddingError as e:
-        logger.warning("email_embedding_failed email_ids=%s error=%s", sorted({_email_id(r) for r, _ in documents}), e)
-        return False
-    for (row, _), vector in zip(documents, vectors):
-        row.embedding = vector
-        session.add(row)
-    return True
-
-
-# The email a document row belongs to.
-def _email_id(row: Email | Attachment) -> int:
-    return row.email_id if isinstance(row, Attachment) else row.id
-
-
-# Embed the email and its attachments' text in one call and stage the vectors on the session. Returns
-# False, leaving the vectors empty, when Voyage fails: search must never stop intake. The caller commits.
-def embed_email(session: Session, email_id: int, embedder: Embedder) -> bool:
-    email = session.get(Email, email_id)
-    if email.embedding is not None:
-        return True
-    return _embed(session, _documents(session, email), embedder)
-
-
 # ---------- Chunks ----------
 
 

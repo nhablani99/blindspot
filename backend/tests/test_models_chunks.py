@@ -71,3 +71,17 @@ def test_chunk_indexes_exist(db):
     )
     assert any("USING hnsw" in d and "vector_cosine_ops" in d for d in indexes.values())
     assert any("USING gin" in d and "search_vector" in d for d in indexes.values())
+
+
+# Vectors live only on chunks: the old per-email and per-attachment columns are gone.
+def test_emails_and_attachments_have_no_vector_column(db):
+    columns = dict(
+        db.exec(
+            text(
+                "select table_name, string_agg(column_name, ',') from information_schema.columns "
+                "where table_name in ('emails', 'attachments') group by table_name"
+            )
+        ).all()
+    )
+    assert "embedding" not in columns["emails"].split(",")
+    assert "embedding" not in columns["attachments"].split(",")
