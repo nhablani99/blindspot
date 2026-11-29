@@ -7,14 +7,16 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.assistant import indexing
 from app.assistant.embeddings import EmbeddingError
-from app.assistant.indexing import backfill_embeddings, embed_email, email_text
+from app.assistant.indexing import backfill, embed_email, email_text, index_email
 from app.auth import require_user
 from app.checkpoint import checkpoint_serde, get_checkpointer
 from app.db import get_session
 from app.intake.graph import run_intake
 from app.intake.routes import get_embedder, get_pdf_reader, get_update_extractor
 from app.main import app
-from app.models import EMBEDDING_DIMENSIONS, Attachment, Email
+from sqlmodel import select
+
+from app.models import EMBEDDING_DIMENSIONS, Attachment, Email, EmailChunk
 from tests.test_intake_graph import ROLLED_BODY, ROLLED_UPDATE, FakePdfReader, StubExtractor, seed_email, seed_shipment
 
 # Words that mean the same thing to the fake embedder share an axis, so related texts point the same way.
@@ -61,7 +63,7 @@ def test_tests_never_reach_voyage():
     assert configured_embedder() is None
 
 
-# ---------- embed_email ----------
+# ---------- embed_email (the per-email vector columns; removed once search reads chunks) ----------
 
 
 # The email (subject and body) and each attachment with text get a document vector, in one call.
@@ -105,54 +107,123 @@ def test_already_embedded_email_is_skipped(db):
     assert len(embedder.calls) == 1
 
 
+# The email's chunks, in order (body chunks first, then each attachment's).
+def chunks_of(db, email) -> list[EmailChunk]:
+    return list(
+        db.exec(
+            select(EmailChunk)
+            .where(EmailChunk.email_id == email.id)
+            .order_by(EmailChunk.attachment_id.nulls_first(), EmailChunk.attachment_id, EmailChunk.chunk_index)
+        )
+    )
+
+
+# ---------- index_email: chunks at intake ----------
+
+
+# The cleaned subject and body become one chunk, each attachment its own, all embedded in one call.
+def test_index_email_writes_and_embeds_chunks(db):
+    email = seed_email(db, "Berth delayed by terminal congestion.\n\n> old quoted question", subject="Port update")
+    db.add(Attachment(email_id=email.id, filename="notice.pdf", extracted_text="Customs inspection notice"))
+    db.add(Attachment(email_id=email.id, filename="photo.jpg"))  # no text: nothing to index
+    db.flush()
+    embedder = FakeEmbedder()
+
+    assert index_email(db, email.id, embedder) is True
+
+    body, attachment = chunks_of(db, email)
+    assert body.text == "Port update Berth delayed by terminal congestion."  # quoted reply stripped
+    assert (body.attachment_id, body.user_id, body.chunk_index) == (None, "user_a", 0)
+    assert attachment.text == "Customs inspection notice" and attachment.attachment_id is not None
+    [(texts, input_type)] = embedder.calls
+    assert input_type == "document" and texts == [body.text, attachment.text]
+    assert list(body.embedding) == FakeEmbedder.vector(body.text)
+
+
+# A long attachment is cut into ordered, overlapping chunks.
+def test_long_attachment_becomes_several_chunks(db):
+    email = seed_email(db, "See attached.")
+    db.add(Attachment(email_id=email.id, filename="bl.pdf", extracted_text=" ".join(f"w{i}" for i in range(900))))
+    db.flush()
+    index_email(db, email.id, FakeEmbedder())
+    attachment_chunks = [c for c in chunks_of(db, email) if c.attachment_id]
+    assert [c.chunk_index for c in attachment_chunks] == [0, 1, 2]
+
+
+# Voyage failing leaves the chunks in place without vectors, so keyword search still finds the email.
+def test_embedding_failure_keeps_chunks_for_keyword_search(db):
+    email = seed_email(db, "Terminal congestion")
+    assert index_email(db, email.id, FakeEmbedder(error=EmbeddingError("Voyage returned 429"))) is False
+    [chunk] = chunks_of(db, email)
+    assert chunk.embedding is None and chunk.text.endswith("Terminal congestion")
+
+
+# Without an embedder (no key) chunks are still written.
+def test_without_embedder_chunks_are_still_written(db):
+    email = seed_email(db, "Terminal congestion")
+    assert index_email(db, email.id, None) is False
+    assert len(chunks_of(db, email)) == 1
+
+
+# Indexing again embeds only what is missing and never duplicates chunks.
+def test_reindexing_fills_missing_vectors_without_duplicates(db):
+    email = seed_email(db, "Terminal congestion")
+    index_email(db, email.id, None)
+    embedder = FakeEmbedder()
+    assert index_email(db, email.id, embedder) is True
+    assert index_email(db, email.id, embedder) is True
+    [chunk] = chunks_of(db, email)
+    assert chunk.embedding is not None
+    assert len(embedder.calls) == 1  # the second run had nothing to do
+
+
+# An email with no inbox owner is never searchable, so it gets no chunks.
+def test_email_without_owner_gets_no_chunks(db):
+    email = seed_email(db, "Orphan message")
+    email.user_id = None
+    db.add(email)
+    db.flush()
+    assert index_email(db, email.id, FakeEmbedder()) is False
+    assert chunks_of(db, email) == []
+
+
 # ---------- Backfill ----------
 
 
-# Backfill embeds only emails without a vector, across users, and reports how many it did.
-def test_backfill_embeds_only_missing(db):
-    done = seed_email(db, "Already embedded")
-    done.embedding = FakeEmbedder.vector("Already embedded")
-    missing_a = seed_email(db, "Port congestion", user_id="user_a")
-    missing_b = seed_email(db, "Customs hold", user_id="user_b")
-    db.add(done)
+# Backfill chunks every email that has none, then embeds missing vectors in few requests.
+def test_backfill_chunks_and_embeds_in_one_request(db):
+    emails = [seed_email(db, f"Message number {i}", user_id="user_a" if i % 2 else "user_b") for i in range(5)]
     db.commit()
     embedder = FakeEmbedder()
-
-    assert backfill_embeddings(db, embedder) == 2
-
-    db.refresh(missing_a)
-    db.refresh(missing_b)
-    assert missing_a.embedding is not None and missing_b.embedding is not None
-    assert all(email_text(done) not in texts for texts, _ in embedder.calls)
-
-
-# Backfill sends many emails (and their attachments) in one request: keys without a payment method
-# get only a few requests a minute, so one request per email would mostly come back 429.
-def test_backfill_batches_emails_into_few_requests(db):
-    emails = [seed_email(db, f"Message number {i}") for i in range(5)]
-    db.add(Attachment(email_id=emails[0].id, filename="a.pdf", extracted_text="Port congestion notice"))
-    db.commit()
-    embedder = FakeEmbedder()
-    assert backfill_embeddings(db, embedder) == 5
+    result = backfill(db, embedder)
+    assert (result.emails_chunked, result.chunks_embedded, result.chunks_failed) == (5, 5, 0)
     assert len(embedder.calls) == 1
-    assert len(embedder.calls[0][0]) == 6  # five emails and one attachment
     for email in emails:
-        db.refresh(email)
-        assert list(email.embedding) == FakeEmbedder.vector(email_text(email))
+        [chunk] = chunks_of(db, email)
+        assert chunk.embedding is not None and chunk.user_id == email.user_id
 
 
-# A batch is capped, so a large backlog becomes several requests rather than one too large for Voyage.
+# Without a key, backfill still writes chunks, ready for keyword search.
+def test_backfill_without_embedder_only_chunks(db):
+    email = seed_email(db, "Customs hold")
+    db.commit()
+    result = backfill(db, None)
+    assert (result.emails_chunked, result.chunks_embedded) == (1, 0)
+    assert chunks_of(db, email)[0].embedding is None
+
+
+# A large backlog is split into capped requests.
 def test_backfill_splits_large_backlogs(db, monkeypatch):
     monkeypatch.setattr(indexing, "BACKFILL_BATCH_TEXTS", 2)
     for i in range(5):
         seed_email(db, f"Message number {i}")
     db.commit()
     embedder = FakeEmbedder()
-    assert backfill_embeddings(db, embedder) == 5
+    assert backfill(db, embedder).chunks_embedded == 5
     assert [len(texts) for texts, _ in embedder.calls] == [2, 2, 1]
 
 
-# A failing batch is skipped and counted out; backfill carries on with the rest.
+# A failed request is skipped and counted; backfill carries on with the rest.
 def test_backfill_continues_past_failures(db, monkeypatch):
     monkeypatch.setattr(indexing, "BACKFILL_BATCH_TEXTS", 1)
     seed_email(db, "first")
@@ -160,7 +231,7 @@ def test_backfill_continues_past_failures(db, monkeypatch):
     db.commit()
 
     class FailsOnFirst(FakeEmbedder):
-        """Fails for the email whose body is "first"."""
+        """Fails for the chunk ending in "first"."""
 
         # Raise for "first", embed anything else.
         def __call__(self, texts, *, input_type):
@@ -168,33 +239,32 @@ def test_backfill_continues_past_failures(db, monkeypatch):
                 raise EmbeddingError("Voyage returned 500")
             return super().__call__(texts, input_type=input_type)
 
-    assert backfill_embeddings(db, FailsOnFirst()) == 1
+    result = backfill(db, FailsOnFirst())
+    assert (result.chunks_embedded, result.chunks_failed) == (1, 1)
 
 
 # ---------- At intake ----------
 
 
-# Intake embeds each email it reads, linked or not.
-def test_intake_embeds_each_email(db):
+# Intake indexes each email it reads, linked or not.
+def test_intake_indexes_each_email(db):
     seed_shipment(db)
     linked = seed_email(db, ROLLED_BODY)
     unlinked = seed_email(db, "Exclusive offer on shipping labels", folder="spam")
     db.commit()
-    embedder = FakeEmbedder()
     run_intake(
         db,
         "user_a",
         extractor=StubExtractor({"rolled": ROLLED_UPDATE}),
         pdf_reader=FakePdfReader(),
         checkpointer=InMemorySaver(serde=checkpoint_serde()),
-        embedder=embedder,
+        embedder=FakeEmbedder(),
     )
-    db.refresh(linked)
-    db.refresh(unlinked)
-    assert linked.embedding is not None and unlinked.embedding is not None
+    assert all(c.embedding is not None for c in chunks_of(db, linked) + chunks_of(db, unlinked))
+    assert chunks_of(db, linked) and chunks_of(db, unlinked)
 
 
-# Intake without an embedder (no Voyage key) still reads email; the vectors stay empty for a backfill.
+# Intake without an embedder still reads email and writes chunks without vectors.
 def test_intake_without_embedder_still_works(db):
     seed_shipment(db)
     email = seed_email(db, ROLLED_BODY)
@@ -206,8 +276,8 @@ def test_intake_without_embedder_still_works(db):
         pdf_reader=FakePdfReader(),
         checkpointer=InMemorySaver(serde=checkpoint_serde()),
     )
-    db.refresh(email)
-    assert result.linked == 1 and email.embedding is None
+    assert result.linked == 1
+    assert [c.embedding for c in chunks_of(db, email)] == [None]
 
 
 # A Voyage failure during intake does not fail the email.
@@ -246,5 +316,4 @@ def test_intake_route_uses_the_embedder(db):
         assert TestClient(app).post("/api/intake/run").json()["linked"] == 1
     finally:
         app.dependency_overrides.clear()
-    db.refresh(email)
-    assert email.embedding is not None and embedder.calls
+    assert chunks_of(db, email)[0].embedding is not None and embedder.calls
