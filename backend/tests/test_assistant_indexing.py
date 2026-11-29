@@ -320,3 +320,21 @@ def test_intake_route_uses_the_embedder(db):
     finally:
         app.dependency_overrides.clear()
     assert chunks_of(db, email)[0].embedding is not None and embedder.calls
+
+
+# ---------- Reranker flag ----------
+
+
+# The reranker exists only with RERANK_ENABLED on and a Voyage key; off by default.
+def test_reranker_needs_the_flag_and_a_key(monkeypatch):
+    from app.assistant.embeddings import VoyageReranker
+    from app.assistant.indexing import configured_reranker
+    from app.config import settings
+
+    assert settings.rerank_enabled is False
+    monkeypatch.setattr(settings, "voyage_api_key", "pa-test")
+    assert configured_reranker() is None  # flag off
+    monkeypatch.setattr(settings, "rerank_enabled", True)
+    assert isinstance(configured_reranker(), VoyageReranker)
+    monkeypatch.setattr(settings, "voyage_api_key", "")
+    assert configured_reranker() is None  # no key

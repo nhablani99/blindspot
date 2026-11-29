@@ -22,7 +22,7 @@ from typing import Optional
 from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
 
-from app.assistant.embeddings import EmbeddingError
+from app.assistant.embeddings import EmbeddingError, RerankError
 from app.models import EmailChunk
 
 CANDIDATES = 20  # per list, and how many merged emails go to the reranker
@@ -174,12 +174,13 @@ def merge(keyword: list[Hit], semantic: list[Hit]) -> list[Merged]:
 
 
 # Run the whole pipeline for one user and return every stage (search_emails shows the results; the
-# debug page shows all of it). A Voyage failure only skips the semantic list.
+# debug page shows all of it). A Voyage failure only skips the semantic list or the rerank.
 def run_search(
     session: Session,
     user_id: str,
     query: str,
     embedder: Optional[Callable[..., list[list[float]]]] = None,
+    reranker: Optional[Callable[[str, list[str]], list[float]]] = None,
 ) -> SearchStages:
     stages = SearchStages(query=query, semantic_status="not configured")
     stages.keyword = keyword_hits(session, user_id, query)
@@ -191,6 +192,15 @@ def run_search(
         except EmbeddingError:
             stages.semantic_status = "unavailable"
     stages.merged = merge(stages.keyword, stages.semantic)
+    if reranker is not None and stages.merged:
+        try:
+            scores = reranker(query, [m.best.text for m in stages.merged])
+            for m, score in zip(stages.merged, scores):
+                m.rerank_score = score
+            stages.reranked = sorted(stages.merged, key=lambda m: -m.rerank_score)
+            stages.rerank_status = "used"
+        except RerankError:
+            stages.rerank_status = "unavailable"  # keep the merged order
     return stages
 
 

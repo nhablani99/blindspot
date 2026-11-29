@@ -207,6 +207,69 @@ def test_hnsw_search_finds_the_users_match_behind_other_users_chunks(db):
     assert [h.email_id for h in stages.semantic] == [mine.id]
 
 
+# ---------- Reranking ----------
+
+
+class FakeReranker:
+    """Scores each document by how many times it says "urgent"; records what it was asked."""
+
+    def __init__(self, error: Exception | None = None):
+        self.calls: list[tuple[str, list[str]]] = []
+        self.error = error
+
+    # One score per document, in document order.
+    def __call__(self, query: str, documents: list[str]) -> list[float]:
+        self.calls.append((query, list(documents)))
+        if self.error:
+            raise self.error
+        return [d.lower().count("urgent") / 10 for d in documents]
+
+
+# With a reranker the results follow its scores, and both orders are kept for the debug page.
+def test_reranker_reorders_the_merged_results(db):
+    plain = embedded_email(db, "Terminal congestion at the port.", subject="Port congestion")
+    urgent = embedded_email(db, "Urgent urgent: congestion at the terminal.", subject="Delay")
+    reranker = FakeReranker()
+    stages = s.run_search(db, "user_a", "port congestion", FakeEmbedder(), reranker=reranker)
+    assert [m.email_id for m in stages.merged][0] == plain.id  # found both ways, so first before reranking
+    assert [m.email_id for m in stages.results] == [urgent.id, plain.id]
+    assert stages.rerank_status == "used" and stages.reranked[0].rerank_score == pytest.approx(0.2)
+    [(query, documents)] = reranker.calls
+    assert query == "port congestion" and len(documents) == len(stages.merged)
+
+
+# A reranker failure keeps the merged order and says so.
+def test_reranker_failure_keeps_the_merged_order(db):
+    embedded_email(db, "Terminal congestion at the port.", subject="Port congestion")
+    stages = s.run_search(db, "user_a", "port congestion", FakeEmbedder(), reranker=FakeReranker(error=s.RerankError("429")))
+    assert stages.rerank_status == "unavailable" and stages.reranked is None
+    assert stages.results == stages.merged[: s.RESULTS]
+
+
+# Without a reranker nothing is reranked.
+def test_no_reranker_means_no_rerank_stage(db):
+    embedded_email(db, "Terminal congestion at the port.", subject="Port congestion")
+    stages = s.run_search(db, "user_a", "port congestion", FakeEmbedder())
+    assert (stages.rerank_status, stages.reranked) == ("off", None)
+
+
+# The reranker is never called when nothing matched.
+def test_reranker_is_not_called_without_candidates(db):
+    reranker = FakeReranker()
+    s.run_search(db, "user_a", "port congestion", FakeEmbedder(), reranker=reranker)
+    assert reranker.calls == []
+
+
+# The tool passes the context's reranker through.
+def test_tool_uses_the_context_reranker(db):
+    embedded_email(db, "Terminal congestion at the port.", subject="Port congestion")
+    urgent = embedded_email(db, "Urgent: terminal congestion.", subject="Delay")
+    context = AssistantContext(user_id="user_a", session_factory=lambda: nullcontext(db), embedder=FakeEmbedder(), reranker=FakeReranker())
+    tool = next(x for x in TOOLS if x.name == "search_emails")
+    result = tool.func(runtime=type("R", (), {"context": context})(), query="terminal congestion")
+    assert result["emails"][0]["email_id"] == urgent.id and result["reranked"] is True
+
+
 # ---------- The tool ----------
 
 

@@ -16,7 +16,7 @@ from typing import Optional
 from sqlmodel import Session, select
 
 from app.assistant.chunking import chunk_words, clean_email_body
-from app.assistant.embeddings import Embedder, EmbeddingError, VoyageEmbedder
+from app.assistant.embeddings import Embedder, EmbeddingError, Reranker, VoyageEmbedder, VoyageReranker
 from app.config import settings
 from app.models import Attachment, Email, EmailChunk
 
@@ -179,6 +179,19 @@ def configured_embedder() -> Optional[Embedder]:
     if not settings.voyage_api_key:
         return None
     return _voyage(settings.voyage_api_key, settings.voyage_model)
+
+
+# One Voyage reranker per key and model.
+@lru_cache
+def _voyage_reranker(api_key: str, model: str) -> VoyageReranker:
+    return VoyageReranker(api_key, model=model)
+
+
+# The Voyage reranker when RERANK_ENABLED is on and a key is set; otherwise None (merged order is kept).
+def configured_reranker() -> Optional[Reranker]:
+    if not settings.rerank_enabled or not settings.voyage_api_key:
+        return None
+    return _voyage_reranker(settings.voyage_api_key, settings.voyage_rerank_model)
 
 
 # Backfill from the command line.

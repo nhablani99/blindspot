@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     # Embeddings for the assistant's semantic email search. Without a key, search is keyword-only.
     voyage_api_key: str | None = None
     voyage_model: str = "voyage-4"  # Voyage's general-purpose model; 1024 dimensions by default
+    # Rerank the merged search candidates with Voyage. Off by default: it is a second request per search,
+    # and keys without a payment method get 3 requests a minute in total.
+    rerank_enabled: bool = False
+    voyage_rerank_model: str = "rerank-3"  # Voyage's current most accurate reranker
 
     # Automatic reminders (app/agents/). Without a key, reminders are not sent (and not logged as sent).
     resend_api_key: str | None = None

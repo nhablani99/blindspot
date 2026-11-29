@@ -25,7 +25,7 @@ from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
 from app.assistant import search
-from app.assistant.embeddings import Embedder
+from app.assistant.embeddings import Embedder, Reranker
 from app.comms.routing import should_notify
 from app.impact.engine import worst_risk
 from app.models import (
@@ -61,6 +61,7 @@ class AssistantContext:
     # An Embedder, for semantic email search; None means keyword-only. Typed as a plain Callable because
     # LangChain builds a pydantic schema for this context, and pydantic cannot build one for a Protocol.
     embedder: Optional[Callable[..., list[list[float]]]] = None
+    reranker: Optional[Callable[[str, list[str]], list[float]]] = None  # a Reranker, when RERANK_ENABLED
 
 
 # ---------- Helpers ----------
@@ -293,11 +294,13 @@ def list_pending_updates(session: Session, user_id: str) -> dict[str, Any]:
 
 # The user's emails matching the query by keyword or by meaning (app/assistant/search.py), the top 5 with
 # sender, date and the matching text. Semantic search is skipped, and says so, without an embedder.
-def search_emails(session: Session, user_id: str, query: str, embedder: Optional[Embedder] = None) -> dict[str, Any]:
+def search_emails(
+    session: Session, user_id: str, query: str, embedder: Optional[Embedder] = None, reranker: Optional[Reranker] = None
+) -> dict[str, Any]:
     cleaned = search.clean_query(query)
     if cleaned is None:
         return {"error": f"Search for {search.MIN_QUERY_CHARS} to {search.MAX_QUERY_CHARS} characters."}
-    stages = search.run_search(session, user_id, cleaned, embedder)
+    stages = search.run_search(session, user_id, cleaned, embedder, reranker)
     results = stages.results
     emails = {e.id: e for e in session.exec(select(Email).where(Email.id.in_([m.email_id for m in results])))}
     attachment_ids = [m.best.attachment_id for m in results if m.best.attachment_id]
@@ -319,6 +322,7 @@ def search_emails(session: Session, user_id: str, query: str, embedder: Optional
             for m in results
         ],
         "semantic_search": stages.semantic_status,
+        "reranked": stages.rerank_status == "used",
     }
 
 
@@ -400,7 +404,7 @@ def search_emails_tool(runtime: ToolRuntime[AssistantContext], query: str) -> di
     Args:
         query: A keyword, ID or short description, e.g. "MSKU7731026", "customs hold" or "delays at the port".
     """
-    return _run(runtime, search_emails, query, embedder=runtime.context.embedder)
+    return _run(runtime, search_emails, query, embedder=runtime.context.embedder, reranker=runtime.context.reranker)
 
 
 TOOLS = [
