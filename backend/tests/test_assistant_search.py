@@ -188,6 +188,62 @@ def test_query_length_is_checked(db, query):
     assert "error" in search(db, query)
 
 
+# ---------- The semantic cut-off: relative to the closest match, with a ceiling ----------
+
+
+# A user's email with one chunk whose vector sits at exactly `distance` (cosine) from the fake "port" query.
+def email_at_distance(db, distance: float, subject: str, axis: int) -> int:
+    import math
+
+    similarity = 1 - distance
+    vector = [0.0] * EMBEDDING_DIMENSIONS
+    vector[0] = similarity  # the "port" axis
+    vector[axis] = math.sqrt(1 - similarity**2)  # each email its own other axis, so they are unrelated
+    email = seed_email(db, subject, subject=subject)
+    db.add(EmailChunk(email_id=email.id, user_id="user_a", chunk_index=0, text=subject, embedding=vector))
+    db.flush()
+    return email.id
+
+
+# The semantic distances search kept, by subject, for the fake "port" query.
+def kept(db) -> dict[int, float]:
+    stages = s.run_search(db, "user_a", "port", FakeEmbedder())
+    return {h.email_id: round(h.score, 3) for h in stages.semantic}
+
+
+# A sharp question: the closest match is near, so a mediocre one just past the margin is dropped,
+# even though it is well inside the ceiling (the old fixed 0.62 let these in).
+def test_sharp_question_keeps_only_matches_near_the_best(db):
+    best = email_at_distance(db, 0.45, "Cargo ready date", axis=600)
+    within = email_at_distance(db, 0.52, "Cargo ready (revised)", axis=601)
+    past_margin = email_at_distance(db, 0.56, "Delivery appointment", axis=602)
+    assert set(kept(db)) == {best, within}
+    assert past_margin not in kept(db)
+
+
+# A vague question: the best answer is far, but still the best, so it and its near neighbours are kept.
+def test_vague_question_keeps_its_best_answer(db):
+    best = email_at_distance(db, 0.687, "Container delayed at Busan", axis=610)
+    near = email_at_distance(db, 0.703, "Rolled to next vessel", axis=611)
+    past_ceiling = email_at_distance(db, 0.724, "Freight Weekly newsletter", axis=612)
+    assert set(kept(db)) == {best, near}
+    assert past_ceiling not in kept(db)
+
+
+# When nothing is within the ceiling, nothing matches, however "best" the nearest is.
+def test_nothing_within_the_ceiling_matches_nothing(db):
+    email_at_distance(db, 0.80, "Lunch on Friday?", axis=620)
+    assert kept(db) == {}
+
+
+# The margin and ceiling are inclusive, and the threshold used is reported for the debug page.
+def test_threshold_is_reported(db):
+    email_at_distance(db, 0.40, "Invoice", axis=630)
+    stages = s.run_search(db, "user_a", "port", FakeEmbedder())
+    assert stages.semantic_threshold == pytest.approx(0.40 + s.SEMANTIC_MARGIN)
+    assert s.run_search(db, "user_b", "port", FakeEmbedder()).semantic_threshold is None  # no hits, no threshold
+
+
 # ---------- The HNSW index under a user filter ----------
 
 

@@ -155,7 +155,7 @@ slices of its attachments):
 1. **Keyword:** Postgres full-text search (stemmed English), plus an `ILIKE` fallback so partial IDs
    match ("7734512" finds MSKU7734512).
 2. **Semantic:** the query embedded by Voyage (`voyage-4`), nearest chunks through an HNSW index with
-   pgvector's iterative scan, within a cosine distance cut-off.
+   pgvector's iterative scan, kept when within 0.08 of the closest match and never past 0.72.
 3. **Merged:** one hit per email, combined by reciprocal rank fusion (k=60).
 4. **Reranked (optional):** Voyage `rerank-3`, when `RERANK_ENABLED` is on.
 5. **Results:** the top 5, with sender, date and the matching text.
@@ -220,11 +220,25 @@ cd backend && VOYAGE_LIVE=1 ./venv/bin/pytest -v tests/test_assistant_search_liv
 
 ## The semantic cut-off
 
-Semantic matches must be within cosine distance `SEMANTIC_MAX_DISTANCE` (0.62, in `app/assistant/search.py`).
-It was set from measured `voyage-4` distances: true matches 0.44-0.58, clearly unrelated mail 0.73-0.89.
-The reranker only reorders what passed it; its scores are not a threshold (Voyage does not document them
-as comparable across queries).
-If you change the Voyage model, re-run the live test and re-measure before trusting search results.
+A semantic match must be within `SEMANTIC_MARGIN` (0.08) of the closest match for that query, and never
+past the `SEMANTIC_MAX_DISTANCE` ceiling (0.72), both in `app/assistant/search.py`. The page at
+`/search-debug` shows the limit each query used.
+
+Why relative: cosine distances depend on how specific the question is. Measured with `voyage-4` on real
+forwarder mail, a sharp question ("when is the cargo ready?") found its email at 0.47 with unrelated mail
+from 0.58, while a vague one ("problem at the port") found its best answer only at 0.69. Over 8 questions:
+
+| Rule | Right emails missed | Unrelated emails let in |
+|---|---|---|
+| Fixed 0.62 (the first version) | 2 | 4 |
+| Fixed 0.71 | 0 | about 14 |
+| Within 0.08 of the closest, never past 0.72 | 1 | 0 |
+
+These numbers come from a small inbox (12 chunks), so treat them as a starting point. If you change the
+Voyage model, or search starts missing obvious answers or showing unrelated mail, re-measure: run
+`VOYAGE_LIVE=1 ./venv/bin/pytest tests/test_assistant_search_live.py`, and compare the distances
+`/search-debug` shows for a handful of real questions. The reranker only reorders what passed the
+cut-off; its scores are not a threshold (Voyage does not document them as comparable across queries).
 
 ## Manual test
 

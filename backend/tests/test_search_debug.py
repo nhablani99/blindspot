@@ -72,14 +72,15 @@ def test_shows_each_stage(debug, db):
     assert (body["query"], body["semantic_status"], body["rerank_status"]) == ("port congestion", "used", "off")
     assert [h["email_id"] for h in body["keyword"]] == [both.id]
     assert {h["email_id"] for h in body["semantic"]} == {both.id, semantic_only.id}
-    assert body["semantic"][0]["rank"] == 1 and 0 <= body["semantic"][0]["distance"] <= 0.62
+    assert body["semantic"][0]["rank"] == 1 and 0 <= body["semantic"][0]["distance"] <= body["semantic_threshold"]
     first = body["merged"][0]
     assert (first["email_id"], first["match"], first["keyword_rank"]) == (both.id, "both", 1)
     assert first["rrf"] == pytest.approx(1 / 61 + 1 / (60 + first["semantic_rank"]))
     assert body["reranked"] is None
     assert [r["email_id"] for r in body["results"]] == [m["email_id"] for m in body["merged"]][:5]
     assert body["keyword"][0]["subject"] == "Port congestion" and body["keyword"][0]["from"] == "ops@harbor-forwarding.example"
-    assert body["semantic_cutoff"] == 0.62 and body["rrf_k"] == 60
+    assert (body["semantic_margin"], body["semantic_ceiling"], body["rrf_k"]) == (0.08, 0.72, 60)
+    assert body["semantic_threshold"] == pytest.approx(min(body["semantic"][0]["distance"] + 0.08, 0.72))
 
 
 # With reranking on, the reranked stage and its scores appear, and results follow it.
