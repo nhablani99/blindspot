@@ -75,7 +75,7 @@ function toApiError(status: number, body: unknown): ApiError {
 }
 
 // Send a JSON request with the Clerk session token and return the parsed response, or throw ApiError.
-async function request<T>(method: "GET" | "POST" | "PATCH", path: string, token: string | null, body?: unknown): Promise<T> {
+async function request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, token: string | null, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
@@ -146,6 +146,11 @@ export function getConversation(id: number, token: string | null) {
 // Save the given fields of a conversation; omitted fields are left alone.
 export function patchConversation(id: number, patch: ConversationPatch, token: string | null) {
   return request<Conversation>("PATCH", `/api/conversations/${id}`, token, patch);
+}
+
+// Delete a conversation from the history. A booked order's shipment stays on the Dashboard.
+export function deleteConversation(id: number, token: string | null) {
+  return request<null>("DELETE", `/api/conversations/${id}`, token);
 }
 
 // ---------- Orders (dashboard) ----------

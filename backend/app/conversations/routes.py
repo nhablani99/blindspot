@@ -96,3 +96,19 @@ def update_conversation(
     session.commit()
     session.refresh(conv)
     return _out(session, conv)
+
+
+# Delete a conversation from the history. Only the chat goes: a booked order's shipment, tasks and
+# timeline stay on the Dashboard (the link lives on this row, so nothing cascades from it).
+@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_conversation(
+    conversation_id: int, user_id: str = Depends(require_user), session: Session = Depends(get_session)
+) -> None:
+    conv = owned_conversation(session, user_id, conversation_id)
+    shipment_id = conv.shipment_id
+    session.delete(conv)
+    session.commit()
+    logger.info(
+        "conversation_deleted user_id=%s conversation_id=%s booked=%s shipment_id=%s",
+        user_id, conversation_id, shipment_id is not None, shipment_id,
+    )

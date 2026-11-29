@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
-import { listConversations, type ConversationSummary } from "@/lib/api";
+import { ApiError, deleteConversation, listConversations, type ConversationSummary } from "@/lib/api";
 import { PoIntake } from "@/components/po/PoIntake";
 import { TopNav } from "@/components/nav/TopNav";
 import { HistorySidebar } from "./HistorySidebar";
@@ -74,9 +74,30 @@ export function Workspace() {
     [router, refresh],
   );
 
+  // Delete an order's chat. Gone already (404) counts as deleted; any other failure is shown in the row.
+  // Deleting the open order starts a fresh one, so the chat never points at a missing conversation.
+  const onDelete = useCallback(
+    async (conversation: ConversationSummary) => {
+      try {
+        await deleteConversation(conversation.id, await getToken());
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      }
+      setConversations((list) => list?.filter((c) => c.id !== conversation.id) ?? null);
+      if (conversation.id === view.id) newOrder();
+    },
+    [getToken, view.id, newOrder],
+  );
+
   const closeSheet = useCallback(() => setSheetOpen(false), []);
   const sidebar = (onNavigate?: () => void) => (
-    <HistorySidebar conversations={conversations} activeId={view.id} onNewOrder={newOrder} onNavigate={onNavigate} />
+    <HistorySidebar
+      conversations={conversations}
+      activeId={view.id}
+      onNewOrder={newOrder}
+      onNavigate={onNavigate}
+      onDelete={onDelete}
+    />
   );
 
   return (
